@@ -23,11 +23,12 @@ const SETUP_KEY = "wyroe-pause:setup";
 const SAVED_KEY = "wyroe-pause:saved";
 const CONFIRM_PHRASE = "I still want this";
 
-const money = new Intl.NumberFormat(undefined, {
-  style: "currency",
-  currency: "USD",
-  maximumFractionDigits: 2,
-});
+const moneyCents = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
+const moneyWhole = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+// Whole amounts drop the ".00" ($3,000), others keep cents ($12.50).
+const money = {
+  format: (n: number) => (Number.isInteger(Math.round(n * 100) / 100) ? moneyWhole : moneyCents).format(n),
+};
 
 function loadSetup(): Setup | null {
   try {
@@ -51,6 +52,11 @@ function nameFromLink(link: string): string {
   } catch {
     return "";
   }
+}
+
+function formatPercent(p: number): string {
+  if (p > 0 && p < 1) return "<1%";
+  return p < 10 ? `${p.toFixed(1).replace(/\.0$/, "")}%` : `${Math.round(p)}%`;
 }
 
 function analyze(setup: Setup, price: number): Analysis {
@@ -100,13 +106,13 @@ function PrimaryButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   );
 }
 
-function ProgressBar({ percent }: { percent: number }) {
+function ProgressBar({ percent, label = "Spending limit used after this" }: { percent: number; label?: string }) {
   const color = percent >= 100 ? "bg-red-500" : percent >= 80 ? "bg-amber-500" : "bg-forest";
   const text = percent >= 100 ? "text-red-600" : percent >= 80 ? "text-amber-600" : "text-forest";
   return (
     <div>
       <div className="flex items-baseline justify-between">
-        <span className="text-sm text-muted">Spending limit used after this</span>
+        <span className="text-sm text-muted">{label}</span>
         <span className={`text-3xl font-semibold tabular-nums ${text}`}>{Math.round(percent)}%</span>
       </div>
       <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-cream-dark">
@@ -199,12 +205,12 @@ function PauseCard({ setup, onPause, onEditSetup }: { setup: Setup; onPause: (it
 
   return (
     <Card>
-      <div className="flex items-start justify-between">
-        <div>
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">Step 2 · Pause</p>
           <h2 className="mt-2 text-2xl font-semibold tracking-tight">What are you about to buy?</h2>
         </div>
-        <button onClick={onEditSetup} className="text-sm font-medium text-forest underline-offset-4 hover:underline">
+        <button onClick={onEditSetup} className="shrink-0 whitespace-nowrap text-sm font-medium text-forest underline-offset-4 hover:underline">
           Edit setup
         </button>
       </div>
@@ -223,9 +229,6 @@ function PauseCard({ setup, onPause, onEditSetup }: { setup: Setup; onPause: (it
         }}
       >
         <Field label="Item name" placeholder="Noise-cancelling headphones" value={name} onChange={(e) => setName(e.target.value)} />
-        <div className="flex items-center gap-3 text-xs text-muted">
-          <span className="h-px flex-1 bg-cream-dark" />or paste a link<span className="h-px flex-1 bg-cream-dark" />
-        </div>
         <Field label="Product link" hint="(optional)" type="url" placeholder="https://…" value={link} onChange={(e) => setLink(e.target.value)} />
         <Field label="Price" type="number" inputMode="decimal" min="0" step="any" placeholder="249" value={price} onChange={(e) => setPrice(e.target.value)} />
         <PrimaryButton type="submit" disabled={!valid}>
@@ -289,6 +292,11 @@ function ResultCard({
 
       <div className="mt-6">
         <ProgressBar percent={analysis.percentAfter} />
+        {analysis.percentAfter >= 100 ? (
+          <p className="mt-3 text-sm font-medium text-red-600">🚫 This goes over your limit</p>
+        ) : analysis.percentAfter >= 80 ? (
+          <p className="mt-3 text-sm font-medium text-amber-600">⚠️ This puts you past your 80% alert</p>
+        ) : null}
       </div>
 
       <div className="mt-6 rounded-2xl bg-cream/70 p-5">
@@ -298,6 +306,11 @@ function ResultCard({
           <span className="text-xl font-medium">days</span>
         </p>
         <p className="text-sm text-muted">of your {setup.goalName} savings</p>
+        {setup.goalAmount > 0 && (
+          <p className="mt-2 text-sm font-medium text-forest">
+            = {formatPercent((item.price / setup.goalAmount) * 100)} of your {money.format(setup.goalAmount)} {setup.goalName} goal
+          </p>
+        )}
       </div>
 
       <div className="mt-6 flex gap-3 rounded-2xl border border-forest/15 p-4">
@@ -326,7 +339,7 @@ function ResultCard({
             <input
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
-              placeholder={CONFIRM_PHRASE}
+              placeholder="Type it here…"
               autoComplete="off"
               className="mt-2 w-full rounded-xl border border-cream-dark bg-white px-4 py-2.5 text-base text-ink outline-none focus:border-forest"
             />
@@ -364,13 +377,25 @@ function CelebrationCard({ amount, total, onNext }: { amount: number; total: num
   );
 }
 
-function BoughtCard({ item, onNext }: { item: Item; onNext: () => void }) {
+function BoughtCard({ item, setup, onNext }: { item: Item; setup: Setup; onNext: () => void }) {
+  const percent = setup.limit > 0 ? (setup.spent / setup.limit) * 100 : 100;
+  const left = setup.limit - setup.spent;
   return (
     <Card className="text-center">
       <h2 className="text-2xl font-semibold tracking-tight">Enjoy it, mindfully.</h2>
       <p className="mt-2 text-muted">
         We&apos;ve added {money.format(item.price)} for {item.name} to this month&apos;s spending.
       </p>
+      <div className="mt-6 text-left">
+        <ProgressBar percent={percent} label="Spending limit used" />
+      </div>
+      <div className="mt-5 rounded-2xl bg-cream/70 px-4 py-3 text-left">
+        <p className="text-xs text-muted">Left in your Spending pod</p>
+        <p className={`text-3xl font-semibold tabular-nums ${left < 0 ? "text-red-600" : "text-forest"}`}>
+          {money.format(Math.max(left, 0))}
+        </p>
+        {left < 0 && <p className="mt-1 text-sm text-red-600">{money.format(-left)} over your limit</p>}
+      </div>
       {item.link && (
         <a href={item.link} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block text-sm font-medium text-forest underline underline-offset-4">
           Open product link
@@ -489,7 +514,7 @@ export default function PauseApp() {
           />
         )}
         {view === "saved" && item && <CelebrationCard amount={item.price} total={savedTotal} onNext={() => setView("pause")} />}
-        {view === "bought" && item && <BoughtCard item={item} onNext={() => setView("pause")} />}
+        {view === "bought" && item && setup && <BoughtCard item={item} setup={setup} onNext={() => setView("pause")} />}
       </main>
 
       <footer className="mt-10 text-center text-xs text-muted">
