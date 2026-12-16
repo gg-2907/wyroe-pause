@@ -17,8 +17,12 @@ import {
 
 type Item = { name: string; price: number; link: string };
 
+type Decision = "saved" | "bought";
+type HistoryEntry = { id: string; name: string; price: number; date: string; decision: Decision };
+
 const GOAL_KEY = "wyroe-pause:goal";
 const PROTECTED_KEY = "wyroe-pause:protected";
+const HISTORY_KEY = "wyroe-pause:history";
 const LEGACY_KEYS = ["wyroe-pause:setup", "wyroe-pause:saved"];
 const CONFIRM_PHRASE = "I still want this";
 
@@ -44,6 +48,28 @@ function loadProtected(): number {
   return Number(localStorage.getItem(PROTECTED_KEY)) || 0;
 }
 
+function loadHistory(): HistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const list = raw ? (JSON.parse(raw) as HistoryEntry[]) : [];
+    return Array.isArray(list) ? list.filter((h) => h && typeof h.name === "string" && typeof h.price === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Newest first. */
+function sortHistory(list: HistoryEntry[]): HistoryEntry[] {
+  return [...list].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
+function formatDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
+}
+
 function nameFromLink(link: string): string {
   try {
     const url = new URL(link);
@@ -61,6 +87,14 @@ function formatPercent(p: number): string {
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function daysLeftLabel(iso: string): string {
+  const days = daysUntil(iso);
+  if (!Number.isFinite(days)) return "";
+  if (days < 0) return "past your date";
+  if (days === 0) return "due today";
+  return `${plural(days, "day")} left`;
+}
 
 /** Keeps only digits and a single decimal point (max 2 decimals). */
 function cleanMoney(raw: string): string {
@@ -109,7 +143,18 @@ function PrimaryButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
 }
 
 /** Goal progress: "$150 of $500 · 6 weeks left". */
-function GoalProgress({ goal, saved = goal.saved, compact = false }: { goal: Goal; saved?: number; compact?: boolean }) {
+function GoalProgress({
+  goal,
+  saved = goal.saved,
+  compact = false,
+  daysMode = false,
+}: {
+  goal: Goal;
+  saved?: number;
+  compact?: boolean;
+  /** Show "N days left" instead of the shorter "N weeks left". */
+  daysMode?: boolean;
+}) {
   const pct = goal.target > 0 ? Math.min((saved / goal.target) * 100, 100) : 0;
   const reached = saved >= goal.target;
   return (
@@ -126,7 +171,7 @@ function GoalProgress({ goal, saved = goal.saved, compact = false }: { goal: Goa
       <p className="mt-2 text-sm text-muted">
         <span className="font-semibold tabular-nums text-ink">{money.format(saved)}</span> of {money.format(goal.target)}
         {" · "}
-        {reached ? "🎉 Goal reached" : timeLeftLabel(goal.deadline)}
+        {reached ? "🎉 Goal reached" : daysMode ? daysLeftLabel(goal.deadline) : timeLeftLabel(goal.deadline)}
       </p>
     </div>
   );
@@ -667,7 +712,28 @@ function ResultCard({
   );
 }
 
-function CelebrationCard({ goal, amount, total, onNext }: { goal: Goal; amount: number; total: number; onNext: () => void }) {
+function SecondaryButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      {...props}
+      className={`w-full rounded-2xl border border-forest/25 bg-white px-5 py-3.5 text-base font-semibold text-forest transition hover:bg-forest-light active:scale-[0.99] ${props.className ?? ""}`}
+    />
+  );
+}
+
+function CelebrationCard({
+  goal,
+  amount,
+  total,
+  onNext,
+  onViewPod,
+}: {
+  goal: Goal;
+  amount: number;
+  total: number;
+  onNext: () => void;
+  onViewPod: () => void;
+}) {
   // Start the bar at the old value, then animate it up to the new one.
   const [shownSaved, setShownSaved] = useState(Math.max(goal.saved - amount, 0));
   useEffect(() => {
@@ -701,6 +767,9 @@ function CelebrationCard({ goal, amount, total, onNext }: { goal: Goal; amount: 
       <PrimaryButton className="mt-6" onClick={onNext}>
         Pause another
       </PrimaryButton>
+      <SecondaryButton className="mt-3" onClick={onViewPod}>
+        View my Pod
+      </SecondaryButton>
 
       <a
         href="https://wyroe.com"
@@ -718,7 +787,7 @@ function CelebrationCard({ goal, amount, total, onNext }: { goal: Goal; amount: 
   );
 }
 
-function BoughtCard({ goal, item, onNext }: { goal: Goal; item: Item; onNext: () => void }) {
+function BoughtCard({ goal, item, onNext, onViewPod }: { goal: Goal; item: Item; onNext: () => void; onViewPod: () => void }) {
   const { weekly, remaining } = plan(goal);
   return (
     <Card className="text-center">
@@ -742,7 +811,92 @@ function BoughtCard({ goal, item, onNext }: { goal: Goal; item: Item; onNext: ()
       <PrimaryButton className="mt-6" onClick={onNext}>
         Done
       </PrimaryButton>
+      <SecondaryButton className="mt-3" onClick={onViewPod}>
+        View my Pod
+      </SecondaryButton>
     </Card>
+  );
+}
+
+/* ---------- My Pod ---------- */
+
+function MyPodCard({
+  goal,
+  history,
+  protectedTotal,
+  onBack,
+}: {
+  goal: Goal;
+  history: HistoryEntry[];
+  protectedTotal: number;
+  onBack: () => void;
+}) {
+  const items = sortHistory(history);
+  const savedCount = items.filter((h) => h.decision === "saved").length;
+  const boughtCount = items.length - savedCount;
+
+  return (
+    <div className="space-y-4">
+      <Card>
+        <button onClick={onBack} className="text-sm font-medium text-muted hover:text-forest">
+          ← Back
+        </button>
+        <div className="mt-4 flex items-center gap-3">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-forest-light text-2xl" aria-hidden>
+            {podName(goal.name).split(" ").pop()}
+          </span>
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">My Pod</p>
+            <h1 className="truncate text-2xl font-semibold tracking-tight">{podName(goal.name, false)}</h1>
+          </div>
+        </div>
+        <div className="mt-5">
+          <GoalProgress goal={goal} daysMode />
+        </div>
+        <div className="mt-5 rounded-2xl bg-forest-light p-4">
+          <p className="text-sm text-forest/80">Protected by Pause</p>
+          <p className="mt-0.5 text-4xl font-semibold tabular-nums text-forest">{money.format(protectedTotal)}</p>
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-baseline justify-between gap-3">
+          <h2 className="text-xl font-semibold tracking-tight">Paused items</h2>
+          {items.length > 0 && (
+            <p className="shrink-0 text-xs text-muted">
+              {savedCount} saved · {boughtCount} bought
+            </p>
+          )}
+        </div>
+
+        {items.length === 0 ? (
+          <p className="mt-4 text-[15px] leading-relaxed text-muted">
+            No pauses yet. Next time you&apos;re tempted, pause first. Every item you pause shows up here.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-cream-dark">
+            {items.map((h) => (
+              <li key={h.id} className="flex items-center gap-3 py-3 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium text-ink">{h.name}</p>
+                  <p className="text-xs text-muted">{formatDate(h.date)}</p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="font-semibold tabular-nums text-ink">{money.format(h.price)}</p>
+                  <span
+                    className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${
+                      h.decision === "saved" ? "bg-forest-light text-forest" : "bg-cream-dark text-ink"
+                    }`}
+                  >
+                    {h.decision === "saved" ? "✅ Saved" : "🛍 Bought"}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
   );
 }
 
@@ -751,8 +905,19 @@ function BoughtCard({ goal, item, onNext }: { goal: Goal; item: Item; onNext: ()
 const demoGoal = (): Goal => ({ name: "My birthday", target: 500, deadline: isoInDays(42), saved: 150 });
 const DEMO_ITEM: Item = { name: "AirPods", price: 120, link: "" };
 
+/** Sample pause history: 2 saved ($105 protected, part of the $150 already saved), 1 bought. Newest first. */
+function demoHistory(): HistoryEntry[] {
+  const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  return [
+    { id: "demo-1", name: "Iced latte + croissant", price: 9, date: daysAgo(2), decision: "bought" },
+    { id: "demo-2", name: "Sneakers", price: 60, date: daysAgo(4), decision: "saved" },
+    { id: "demo-3", name: "Concert ticket", price: 45, date: daysAgo(9), decision: "saved" },
+  ];
+}
+const DEMO_PROTECTED = 105;
+
 type DemoState = {
-  screen: "setup" | "pause" | "result";
+  screen: "setup" | "pause" | "result" | "pod";
   step: number;
   values: GoalValues;
   itemName: string;
@@ -794,14 +959,15 @@ function buildDemoScript(): { events: [number, (s: DemoState) => DemoState][]; t
   at(800, (s) => ({ ...s, step: 3, caption: "…and what you've saved so far" }));
   typeGoal("saved", "150");
   at(650, (s) => ({ ...s, step: 4, caption: "Pause turns it into a weekly target" }));
-  at(1800, (s) => ({ ...s, screen: "pause", caption: "Tempted? Pause first." }));
+  at(1500, (s) => ({ ...s, screen: "pause", caption: "Tempted? Pause first." }));
   typeItem("itemName", DEMO_ITEM.name);
   at(150, (s) => s);
   typeItem("itemPrice", "120");
   at(700, (s) => ({ ...s, screen: "result", caption: "See what it really costs your Pod" }));
-  at(2400, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your Birthday Pod at risk" }));
-  at(2500, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” to protect your Pod" }));
-  t += 2800;
+  at(2000, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your Birthday Pod at risk" }));
+  at(2200, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” to protect your Pod" }));
+  at(2300, (s) => ({ ...s, screen: "pod", caption: "My Pod keeps every pause: what you saved, and what you bought" }));
+  t += 3400;
   return { events, total: t };
 }
 
@@ -809,6 +975,7 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
   const [state, setState] = useState<DemoState>(DEMO_START);
   const [{ events, total }] = useState(buildDemoScript);
   const [goal] = useState(demoGoal);
+  const [history] = useState(demoHistory);
 
   useEffect(() => {
     const timers = events.map(([ms, fn]) => setTimeout(() => setState(fn), ms));
@@ -842,6 +1009,9 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
             highlight={state.highlight}
           />
         )}
+        {state.screen === "pod" && (
+          <MyPodCard goal={goal} history={history} protectedTotal={DEMO_PROTECTED} onBack={noop} />
+        )}
       </div>
 
       <div className="fixed inset-x-0 bottom-0 z-50 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
@@ -866,11 +1036,12 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
 
 /* ---------- App ---------- */
 
-type View = "welcome" | "setup" | "pause" | "result" | "saved" | "bought" | "demo";
+type View = "welcome" | "setup" | "pause" | "result" | "saved" | "bought" | "demo" | "pod";
 
 export default function PauseApp() {
   const [goal, setGoal] = useState<Goal | null>(() => loadGoal());
   const [protectedTotal, setProtectedTotal] = useState<number>(() => loadProtected());
+  const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [view, setView] = useState<View>(() => (loadGoal() ? "pause" : "welcome"));
   const [item, setItem] = useState<Item | null>(null);
   const [coach, setCoach] = useState("");
@@ -879,6 +1050,23 @@ export default function PauseApp() {
   const persistGoal = (g: Goal) => {
     setGoal(g);
     localStorage.setItem(GOAL_KEY, JSON.stringify(g));
+  };
+
+  const persistHistory = (list: HistoryEntry[]) => {
+    setHistory(list);
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list));
+  };
+
+  const persistProtected = (n: number) => {
+    setProtectedTotal(n);
+    localStorage.setItem(PROTECTED_KEY, String(n));
+  };
+
+  const recordPause = (it: Item, decision: Decision) => {
+    persistHistory([
+      ...history,
+      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, name: it.name, price: it.price, date: new Date().toISOString(), decision },
+    ]);
   };
 
   const handlePause = async (it: Item) => {
@@ -920,17 +1108,20 @@ export default function PauseApp() {
 
   const handleSave = () => {
     if (!item || !goal) return;
-    const total = protectedTotal + item.price;
-    setProtectedTotal(total);
-    localStorage.setItem(PROTECTED_KEY, String(total));
+    persistProtected(protectedTotal + item.price);
     persistGoal({ ...goal, saved: goal.saved + item.price });
+    recordPause(item, "saved");
     setView("saved");
   };
 
   const handleBuy = () => {
     if (!item) return;
+    recordPause(item, "bought");
     setView("bought");
   };
+
+  // The "My Pod" header link shows once there's a goal, outside onboarding and the walkthrough.
+  const showPodNav = !!goal && view !== "demo" && view !== "pod" && view !== "welcome";
 
   return (
     <div className="mx-auto flex min-h-full w-full max-w-md flex-col px-5 pb-10 pt-8 sm:pt-14">
@@ -944,13 +1135,23 @@ export default function PauseApp() {
           </span>
           <div className="leading-tight">
             <p className="text-lg font-semibold tracking-tight">Wyroe Pause</p>
-            <p className="text-xs text-muted">Save for what matters</p>
+            {!(showPodNav && protectedTotal > 0) && <p className="text-xs text-muted">Save for what matters</p>}
           </div>
         </div>
-        {protectedTotal > 0 && view !== "demo" && (
-          <div className="text-right leading-tight">
-            <p className="text-[11px] text-muted">Protected with Pause</p>
-            <p className="font-semibold tabular-nums text-forest">{money.format(protectedTotal)}</p>
+        {showPodNav && (
+          <div className="flex items-center gap-3">
+            {protectedTotal > 0 && (
+              <div className="text-right leading-tight">
+                <p className="whitespace-nowrap text-[11px] text-muted">Protected</p>
+                <p className="whitespace-nowrap font-semibold tabular-nums text-forest">{money.format(protectedTotal)}</p>
+              </div>
+            )}
+            <button
+              onClick={() => setView("pod")}
+              className="shrink-0 whitespace-nowrap rounded-full border border-forest/25 bg-white px-3.5 py-2 text-sm font-semibold text-forest transition hover:bg-forest-light"
+            >
+              My Pod
+            </button>
           </div>
         )}
       </header>
@@ -961,6 +1162,8 @@ export default function PauseApp() {
             onStart={() => setView("setup")}
             onTryDemo={() => {
               persistGoal(demoGoal());
+              persistProtected(DEMO_PROTECTED);
+              persistHistory(demoHistory());
               setView("pause");
             }}
             onWatchDemo={() => setView("demo")}
@@ -991,9 +1194,14 @@ export default function PauseApp() {
           />
         )}
         {view === "saved" && goal && item && (
-          <CelebrationCard goal={goal} amount={item.price} total={protectedTotal} onNext={() => setView("pause")} />
+          <CelebrationCard goal={goal} amount={item.price} total={protectedTotal} onNext={() => setView("pause")} onViewPod={() => setView("pod")} />
         )}
-        {view === "bought" && goal && item && <BoughtCard goal={goal} item={item} onNext={() => setView("pause")} />}
+        {view === "bought" && goal && item && (
+          <BoughtCard goal={goal} item={item} onNext={() => setView("pause")} onViewPod={() => setView("pod")} />
+        )}
+        {view === "pod" && goal && (
+          <MyPodCard goal={goal} history={history} protectedTotal={protectedTotal} onBack={() => setView("pause")} />
+        )}
       </main>
 
       <footer className="mt-10 text-center text-xs text-muted">
