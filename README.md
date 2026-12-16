@@ -1,32 +1,38 @@
 # Wyroe Pause
 
-**A calm, single-page app that protects what you're saving for from impulse buys.**
+**Protect your savings goal from impulse buys.**
 
-### Set a goal (one question per screen)
+Set a goal. Pause before you buy. See what it really costs.
+
+🎯 Set your goal → ⏸ Pause before you buy → 💚 Keep what matters
+
+The welcome screen offers **Get started**, **Try a demo** (loads sample data) and **▶ See how it works** (a 15-second walkthrough).
+
+### Set your goal (one question per screen)
+
+Your goal lives in a single **Pod**, e.g. *"Birthday Pod 🎂"*.
 
 1. What are you saving for? (e.g. "My birthday")
 2. How much do you need?
 3. By when? (date picker, or quick picks: 2 weeks / 1 month / 3 months)
 4. How much have you saved so far? (or "Starting from $0")
 
-Pause turns that into a weekly target: *"Save $59 a week to hit your birthday goal."*
+Pause turns that into a weekly target: *"Save $59 a week to fill your Birthday Pod 🎂."*
 
 ### Pause before you buy
 
-Enter an item and its price (or paste a link). Wyroe Pause shows what it really costs your goal:
+Enter an item and its price (or paste a link). Wyroe Pause shows what it really costs your Pod:
 
-- **% of what's left for your goal**: price ÷ (target − saved)
+- **% of what's left in your Pod**: price ÷ (target − saved)
 - **"You'd need to save $Y/week instead of $X"**: (target − saved + price) ÷ weeks left
 - **"Or your goal slips N weeks"**: price ÷ your weekly target
-- **A warning** when the item is 25% or more of what's left: *"⚠️ This puts your birthday at risk"*
+- **A warning** when the item is 25% or more of what's left: *"⚠️ This puts your Birthday Pod 🎂 at risk"*
 - **An AI coach line**: a short, warm, goal-aware nudge
 
 Then you choose:
 
-- **Save it instead.** A celebration. The price is added to your goal (the progress bar moves up) and to your running *Money protected with Pause* total.
+- **Save it instead.** A celebration. The price goes into your Pod (the progress bar moves up) and is added to your running *Money protected with Pause* total.
 - **Buy anyway.** This stays locked until you type `I still want this` exactly.
-
-New here? On the first screen, **Try a demo** loads sample data and **▶ See how it works** plays a 15-second walkthrough.
 
 Everything is stored in your browser's `localStorage`. There is no database and no account.
 

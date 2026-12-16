@@ -1,7 +1,7 @@
 // Server-only: the Fireworks key is read from the environment here and never
 // sent to the browser.
 
-import { fallbackCoachLine } from "@/lib/goal";
+import { fallbackCoachLine, podName } from "@/lib/goal";
 
 const FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions";
 const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
@@ -48,7 +48,7 @@ export async function POST(request: Request) {
   const percentOfLeft = num(body.percentOfLeft);
 
   const facts = [
-    `They're saving for "${goalName}".`,
+    `They're saving for "${goalName}" in a savings pot called their "${podName(goalName, false)}".`,
     target != null && saved != null ? `Target $${target}, saved $${saved} so far.` : "",
     weeksLeft != null ? `${weeksLeft} weeks left.` : "",
     `They're tempted to buy "${itemName}" for $${price.toFixed(2)}.`,

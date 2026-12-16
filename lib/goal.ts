@@ -18,6 +18,33 @@ export function goalPhrase(name: string): string {
   return stripped || name.trim();
 }
 
+const POD_EMOJI: [RegExp, string][] = [
+  [/birthday|bday|party/i, "🎂"],
+  [/trip|travel|holiday|vacation|flight|japan|europe|beach/i, "✈️"],
+  [/wedding|ring|engage/i, "💍"],
+  [/house|home|rent|deposit|apartment|flat/i, "🏠"],
+  [/car|scooter/i, "🚗"],
+  [/bike|cycle/i, "🚲"],
+  [/laptop|computer|macbook|pc/i, "💻"],
+  [/phone|iphone/i, "📱"],
+  [/school|college|tuition|course|uni/i, "🎓"],
+  [/gift|present|christmas/i, "🎁"],
+  [/baby/i, "👶"],
+  [/pet|dog|cat|puppy/i, "🐾"],
+  [/concert|music|guitar|festival/i, "🎵"],
+  [/emergency|rainy|safety/i, "🛟"],
+];
+
+/** "My birthday" → "Birthday Pod 🎂". The one savings goal is shown as a Pod in the UI. */
+export function podName(name: string, withEmoji = true): string {
+  const phrase = goalPhrase(name);
+  const title = phrase.charAt(0).toUpperCase() + phrase.slice(1);
+  const base = /\bpod$/i.test(title) ? title : `${title} Pod`;
+  if (!withEmoji) return base;
+  const emoji = POD_EMOJI.find(([re]) => re.test(name))?.[1] ?? "🎯";
+  return `${base} ${emoji}`;
+}
+
 const pad = (n: number) => String(n).padStart(2, "0");
 
 export function toISODate(d: Date): string {

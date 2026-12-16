@@ -6,7 +6,7 @@ import {
   type ItemImpact,
   daysUntil,
   fallbackCoachLine,
-  goalPhrase,
+  podName,
   isoInDays,
   isoInMonths,
   itemImpact,
@@ -116,7 +116,7 @@ function GoalProgress({ goal, saved = goal.saved, compact = false }: { goal: Goa
     <div>
       {!compact && (
         <div className="flex items-baseline justify-between gap-3">
-          <p className="min-w-0 truncate text-lg font-semibold tracking-tight">{goal.name}</p>
+          <p className="min-w-0 truncate text-lg font-semibold tracking-tight">{podName(goal.name)}</p>
           <p className="shrink-0 text-sm font-semibold tabular-nums text-forest">{Math.round(pct)}%</p>
         </div>
       )}
@@ -238,15 +238,11 @@ function SetupFlow({
   initial,
   onDone,
   onCancel,
-  onTryDemo,
-  onWatchDemo,
   demo,
 }: {
   initial: Goal | null;
   onDone: (g: Goal) => void;
   onCancel?: () => void;
-  onTryDemo?: () => void;
-  onWatchDemo?: () => void;
   demo?: SetupDemo;
 }) {
   const [ownStep, setOwnStep] = useState(0);
@@ -258,7 +254,7 @@ function SetupFlow({
   const valid = stepValid(step, values);
   const isFinish = step === STEP_COUNT;
   const set = (field: keyof GoalValues) => (v: string) => setOwnValues((prev) => ({ ...prev, [field]: v }));
-  const phrase = goalPhrase(values.name || "goal");
+  const pod = podName(values.name || "goal");
 
   const goTo = (s: number) => {
     setDir(s > step ? 1 : -1);
@@ -402,7 +398,7 @@ function SetupFlow({
             <div className="text-center">
               <div className="animate-pop mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-forest-light text-3xl">🎯</div>
               <h2 className="mt-5 text-[28px] font-semibold leading-tight tracking-tight">
-                Save <span className="text-forest">{money.format(finishPlan.weekly)}</span> a week to hit your {phrase} goal
+                Save <span className="text-forest">{money.format(finishPlan.weekly)}</span> a week to fill your {pod}
               </h2>
               <p className="mt-3 text-sm text-muted">
                 {money.format(finishPlan.remaining)} to go · {plural(finishPlan.weeks, "week")}
@@ -419,21 +415,61 @@ function SetupFlow({
           {isFinish ? "Start pausing" : "Next"}
         </PrimaryButton>
       </form>
+    </Card>
+  );
+}
 
-      {step === 0 && !demo && (onTryDemo || onWatchDemo) && (
-        <div className="mt-5 flex items-center justify-center gap-5 text-sm font-medium">
-          {onTryDemo && (
-            <button type="button" onClick={onTryDemo} className="text-forest underline-offset-4 hover:underline">
-              Try a demo
-            </button>
-          )}
-          {onWatchDemo && (
-            <button type="button" onClick={onWatchDemo} className="text-forest underline-offset-4 hover:underline">
-              ▶ See how it works
-            </button>
-          )}
-        </div>
-      )}
+/* ---------- Welcome ---------- */
+
+const WELCOME_STEPS = [
+  { icon: "🎯", label: "Set your goal" },
+  { icon: "⏸️", label: "Pause before you buy" },
+  { icon: "💚", label: "Keep what matters" },
+];
+
+function WelcomeCard({ onStart, onTryDemo, onWatchDemo }: { onStart: () => void; onTryDemo: () => void; onWatchDemo: () => void }) {
+  return (
+    <Card className="fade-up">
+      <h1 className="text-[32px] font-semibold leading-[1.1] tracking-tight">Protect your savings goal from impulse buys.</h1>
+      <p className="mt-4 text-[17px] leading-relaxed text-muted">Set a goal. Pause before you buy. See what it really costs.</p>
+
+      <ol className="mt-8 flex items-start justify-between gap-1" aria-label="How it works">
+        {WELCOME_STEPS.map((s, i) => (
+          <li key={s.label} className="flex flex-1 items-start">
+            <div className="flex flex-1 flex-col items-center text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-forest-light text-2xl" aria-hidden>
+                {s.icon}
+              </span>
+              <span className="mt-2 text-xs font-medium leading-snug text-ink">{s.label}</span>
+            </div>
+            {i < WELCOME_STEPS.length - 1 && (
+              <span className="mt-3.5 text-muted/60" aria-hidden>
+                →
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+
+      <PrimaryButton className="mt-8" onClick={onStart}>
+        Get started
+      </PrimaryButton>
+      <div className="mt-3 grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={onTryDemo}
+          className="whitespace-nowrap rounded-2xl border border-forest/20 bg-white px-2 py-3 text-sm font-semibold text-forest transition hover:bg-forest-light"
+        >
+          Try a demo
+        </button>
+        <button
+          type="button"
+          onClick={onWatchDemo}
+          className="whitespace-nowrap rounded-2xl border border-forest/20 bg-white px-2 py-3 text-sm font-semibold text-forest transition hover:bg-forest-light"
+        >
+          ▶ See how it works
+        </button>
+      </div>
     </Card>
   );
 }
@@ -465,9 +501,9 @@ function PauseCard({
     <div className="space-y-4">
       <Card className="!p-5">
         <div className="flex items-center justify-between gap-4">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">Your goal</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">Your Pod</p>
           <button onClick={onEditGoal} className="shrink-0 whitespace-nowrap text-sm font-medium text-forest underline-offset-4 hover:underline">
-            Edit goal
+            Edit Pod
           </button>
         </div>
         <div className="mt-2">
@@ -522,7 +558,7 @@ function ResultCard({
 }) {
   const [confirm, setConfirm] = useState("");
   const unlocked = confirm.trim() === CONFIRM_PHRASE;
-  const phrase = goalPhrase(goal.name);
+  const pod = podName(goal.name);
   const alertRef = useRef<HTMLDivElement>(null);
   const saveRef = useRef<HTMLDivElement>(null);
   const glow = "rounded-2xl ring-4 ring-amber-300 ring-offset-4 ring-offset-white demo-glow";
@@ -548,11 +584,11 @@ function ResultCard({
 
       <div className="mt-6">
         {pct === null ? (
-          <p className="text-[15px] text-forest">🎉 Your {phrase} goal is already funded. This would come out of it.</p>
+          <p className="text-[15px] text-forest">🎉 Your {pod} is already full. This would come out of it.</p>
         ) : (
           <>
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-sm text-muted">of what&apos;s left for your {phrase}</span>
+              <span className="text-sm text-muted">of what&apos;s left in your {pod}</span>
               <span className={`text-4xl font-semibold tabular-nums ${pctColor}`}>{formatPercent(pct)}</span>
             </div>
             <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-cream-dark">
@@ -563,7 +599,7 @@ function ResultCard({
         )}
         {impact.atRisk && (
           <div ref={alertRef} className={`mt-3 transition-all ${highlight === "alert" ? `${glow} bg-amber-50 px-3 py-2` : ""}`}>
-            <p className="text-sm font-medium text-amber-600">⚠️ This puts your {phrase} at risk</p>
+            <p className="text-sm font-medium text-amber-600">⚠️ This puts your {pod} at risk</p>
           </div>
         )}
       </div>
@@ -646,7 +682,7 @@ function CelebrationCard({ goal, amount, total, onNext }: { goal: Goal; amount: 
       <div className="animate-pop mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-forest text-4xl text-white">✓</div>
       <h2 className="mt-5 text-2xl font-semibold tracking-tight">Nice pause.</h2>
       <p className="mt-1 text-muted">
-        {money.format(amount)} moved toward your {goalPhrase(goal.name)}.
+        {money.format(amount)} saved into your {podName(goal.name)}.
       </p>
 
       <div className="mt-6 rounded-2xl border border-cream-dark p-4 text-left">
@@ -665,6 +701,19 @@ function CelebrationCard({ goal, amount, total, onNext }: { goal: Goal; amount: 
       <PrimaryButton className="mt-6" onClick={onNext}>
         Pause another
       </PrimaryButton>
+
+      <a
+        href="https://wyroe.com"
+        target="_blank"
+        rel="noopener noreferrer"
+        className="mt-4 flex items-center gap-3 rounded-2xl border border-dashed border-forest/25 p-4 text-left transition hover:bg-forest-light/50"
+      >
+        <span className="text-2xl" aria-hidden>🫙</span>
+        <span className="flex-1 text-sm leading-snug text-ink">
+          Want Pods for Bills and Spending too?{" "}
+          <span className="font-semibold text-forest whitespace-nowrap">Join the Wyroe beta →</span>
+        </span>
+      </a>
     </Card>
   );
 }
@@ -675,7 +724,7 @@ function BoughtCard({ goal, item, onNext }: { goal: Goal; item: Item; onNext: ()
     <Card className="text-center">
       <h2 className="text-2xl font-semibold tracking-tight">Enjoy it, mindfully.</h2>
       <p className="mt-2 text-muted">
-        {item.name} for {money.format(item.price)}. Your goal is still here when you&apos;re ready.
+        {item.name} for {money.format(item.price)}. Your {podName(goal.name)} is still here when you&apos;re ready.
       </p>
       <div className="mt-6 rounded-2xl border border-cream-dark p-4 text-left">
         <GoalProgress goal={goal} />
@@ -749,9 +798,9 @@ function buildDemoScript(): { events: [number, (s: DemoState) => DemoState][]; t
   typeItem("itemName", DEMO_ITEM.name);
   at(150, (s) => s);
   typeItem("itemPrice", "120");
-  at(700, (s) => ({ ...s, screen: "result", caption: "See what it really costs your goal" }));
-  at(2400, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your birthday at risk" }));
-  at(2500, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” to protect your goal" }));
+  at(700, (s) => ({ ...s, screen: "result", caption: "See what it really costs your Pod" }));
+  at(2400, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your Birthday Pod at risk" }));
+  at(2500, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” to protect your Pod" }));
   t += 2800;
   return { events, total: t };
 }
@@ -817,12 +866,12 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
 
 /* ---------- App ---------- */
 
-type View = "setup" | "pause" | "result" | "saved" | "bought" | "demo";
+type View = "welcome" | "setup" | "pause" | "result" | "saved" | "bought" | "demo";
 
 export default function PauseApp() {
   const [goal, setGoal] = useState<Goal | null>(() => loadGoal());
   const [protectedTotal, setProtectedTotal] = useState<number>(() => loadProtected());
-  const [view, setView] = useState<View>(() => (loadGoal() ? "pause" : "setup"));
+  const [view, setView] = useState<View>(() => (loadGoal() ? "pause" : "welcome"));
   const [item, setItem] = useState<Item | null>(null);
   const [coach, setCoach] = useState("");
   const [coachLoading, setCoachLoading] = useState(false);
@@ -865,7 +914,7 @@ export default function PauseApp() {
   };
 
   const exitDemo = useCallback(() => {
-    setView("setup");
+    setView("welcome");
     window.scrollTo({ top: 0 });
   }, []);
 
@@ -907,6 +956,16 @@ export default function PauseApp() {
       </header>
 
       <main className="flex-1">
+        {view === "welcome" && (
+          <WelcomeCard
+            onStart={() => setView("setup")}
+            onTryDemo={() => {
+              persistGoal(demoGoal());
+              setView("pause");
+            }}
+            onWatchDemo={() => setView("demo")}
+          />
+        )}
         {view === "setup" && (
           <SetupFlow
             initial={goal}
@@ -914,12 +973,7 @@ export default function PauseApp() {
               persistGoal(g);
               setView("pause");
             }}
-            onCancel={goal ? () => setView("pause") : undefined}
-            onTryDemo={() => {
-              persistGoal(demoGoal());
-              setView("pause");
-            }}
-            onWatchDemo={() => setView("demo")}
+            onCancel={() => setView(goal ? "pause" : "welcome")}
           />
         )}
         {view === "demo" && <DemoWalkthrough onExit={exitDemo} />}
