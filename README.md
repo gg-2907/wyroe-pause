@@ -1,18 +1,32 @@
 # Wyroe Pause
 
-**A calm, single-page app that stops impulse buys.**
+**A calm, single-page app that protects what you're saving for from impulse buys.**
 
-Before you check out, you pause. Wyroe Pause shows you what a purchase really costs:
+### Set a goal (one question per screen)
 
-- **Which Pod it comes from.** Your *Spending* pod, or your *Savings* pod if it costs more than what's left this month.
-- **How much of your monthly limit you'll have used**, with a progress bar that turns amber at 80% and red at 100%.
-- **How many days of savings it costs**, e.g. "This costs 12 days of your Japan trip savings".
-- **An AI coach line** that suggests one cheaper alternative or a 24-hour wait.
+1. What are you saving for? (e.g. "My birthday")
+2. How much do you need?
+3. By when? (date picker, or quick picks: 2 weeks / 1 month / 3 months)
+4. How much have you saved so far? (or "Starting from $0")
+
+Pause turns that into a weekly target: *"Save $59 a week to hit your birthday goal."*
+
+### Pause before you buy
+
+Enter an item and its price (or paste a link). Wyroe Pause shows what it really costs your goal:
+
+- **% of what's left for your goal**: price ÷ (target − saved)
+- **"You'd need to save $Y/week instead of $X"**: (target − saved + price) ÷ weeks left
+- **"Or your goal slips N weeks"**: price ÷ your weekly target
+- **A warning** when the item is 25% or more of what's left: *"⚠️ This puts your birthday at risk"*
+- **An AI coach line**: a short, warm, goal-aware nudge
 
 Then you choose:
 
-- **Save it instead.** A small celebration, and the price is added to your running *Money saved with Pause* total.
-- **Buy anyway.** This stays locked until you type `I still want this` exactly. The price is then added to this month's spending.
+- **Save it instead.** A celebration. The price is added to your goal (the progress bar moves up) and to your running *Money protected with Pause* total.
+- **Buy anyway.** This stays locked until you type `I still want this` exactly.
+
+New here? On the first screen, **Try a demo** loads sample data and **▶ See how it works** plays a 15-second walkthrough.
 
 Everything is stored in your browser's `localStorage`. There is no database and no account.
 
@@ -39,7 +53,7 @@ Open http://localhost:3000.
 | `FIREWORKS_API_KEY` | No\*     | Your Fireworks AI API key. Server-only; never exposed to the browser.       |
 | `FIREWORKS_MODEL`   | No       | Model ID to use. Defaults to `accounts/fireworks/models/llama-v3p1-8b-instruct`. |
 
-\* Without a key, the coach uses built-in fallback messages.
+\* Without a key, the coach falls back to: *"Sales come back. Your [goal] doesn't. Wait 24 hours?"*
 
 `.env*` files are git-ignored (except `.env.example`). **Never commit your key.**
 

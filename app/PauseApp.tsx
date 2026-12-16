@@ -1,26 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-
-type Setup = {
-  limit: number;
-  spent: number;
-  goalName: string;
-  goalAmount: number;
-  savingsRate: number; // per month
-};
+import {
+  type Goal,
+  type ItemImpact,
+  daysUntil,
+  fallbackCoachLine,
+  goalPhrase,
+  isoInDays,
+  isoInMonths,
+  itemImpact,
+  plan,
+  timeLeftLabel,
+  weeksUntil,
+} from "@/lib/goal";
 
 type Item = { name: string; price: number; link: string };
 
-type Analysis = {
-  pod: "Spending" | "Savings";
-  remaining: number;
-  percentAfter: number;
-  daysOfSavings: number | null;
-};
-
-const SETUP_KEY = "wyroe-pause:setup";
-const SAVED_KEY = "wyroe-pause:saved";
+const GOAL_KEY = "wyroe-pause:goal";
+const PROTECTED_KEY = "wyroe-pause:protected";
+const LEGACY_KEYS = ["wyroe-pause:setup", "wyroe-pause:saved"];
 const CONFIRM_PHRASE = "I still want this";
 
 const moneyCents = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD" });
@@ -30,17 +29,19 @@ const money = {
   format: (n: number) => (Number.isInteger(Math.round(n * 100) / 100) ? moneyWhole : moneyCents).format(n),
 };
 
-function loadSetup(): Setup | null {
+function loadGoal(): Goal | null {
   try {
-    const raw = localStorage.getItem(SETUP_KEY);
-    return raw ? (JSON.parse(raw) as Setup) : null;
+    LEGACY_KEYS.forEach((k) => localStorage.removeItem(k));
+    const raw = localStorage.getItem(GOAL_KEY);
+    const g = raw ? (JSON.parse(raw) as Goal) : null;
+    return g && g.name && g.target > 0 && g.deadline ? g : null;
   } catch {
     return null;
   }
 }
 
-function loadSaved(): number {
-  return Number(localStorage.getItem(SAVED_KEY)) || 0;
+function loadProtected(): number {
+  return Number(localStorage.getItem(PROTECTED_KEY)) || 0;
 }
 
 function nameFromLink(link: string): string {
@@ -59,13 +60,14 @@ function formatPercent(p: number): string {
   return p < 10 ? `${p.toFixed(1).replace(/\.0$/, "")}%` : `${Math.round(p)}%`;
 }
 
-function analyze(setup: Setup, price: number): Analysis {
-  const remaining = Math.max(setup.limit - setup.spent, 0);
-  const pod = price > remaining ? "Savings" : "Spending";
-  const percentAfter = setup.limit > 0 ? ((setup.spent + price) / setup.limit) * 100 : 100;
-  const daily = setup.savingsRate / 30;
-  const daysOfSavings = daily > 0 ? price / daily : null;
-  return { pod, remaining, percentAfter, daysOfSavings };
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Keeps only digits and a single decimal point (max 2 decimals). */
+function cleanMoney(raw: string): string {
+  let s = raw.replace(/[^\d.]/g, "");
+  const dot = s.indexOf(".");
+  if (dot !== -1) s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  return s.slice(0, 10);
 }
 
 /* ---------- UI primitives ---------- */
@@ -106,21 +108,26 @@ function PrimaryButton(props: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   );
 }
 
-function ProgressBar({ percent, label = "Spending limit used after this" }: { percent: number; label?: string }) {
-  const color = percent >= 100 ? "bg-red-500" : percent >= 80 ? "bg-amber-500" : "bg-forest";
-  const text = percent >= 100 ? "text-red-600" : percent >= 80 ? "text-amber-600" : "text-forest";
+/** Goal progress: "$150 of $500 · 6 weeks left". */
+function GoalProgress({ goal, saved = goal.saved, compact = false }: { goal: Goal; saved?: number; compact?: boolean }) {
+  const pct = goal.target > 0 ? Math.min((saved / goal.target) * 100, 100) : 0;
+  const reached = saved >= goal.target;
   return (
     <div>
-      <div className="flex items-baseline justify-between">
-        <span className="text-sm text-muted">{label}</span>
-        <span className={`text-3xl font-semibold tabular-nums ${text}`}>{Math.round(percent)}%</span>
+      {!compact && (
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="min-w-0 truncate text-lg font-semibold tracking-tight">{goal.name}</p>
+          <p className="shrink-0 text-sm font-semibold tabular-nums text-forest">{Math.round(pct)}%</p>
+        </div>
+      )}
+      <div className="mt-2 h-3 w-full overflow-hidden rounded-full bg-cream-dark">
+        <div className="h-full rounded-full bg-forest transition-all duration-1000 ease-out" style={{ width: `${pct}%` }} />
       </div>
-      <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-cream-dark">
-        <div
-          className={`h-full rounded-full transition-all duration-700 ${color}`}
-          style={{ width: `${Math.min(percent, 100)}%` }}
-        />
-      </div>
+      <p className="mt-2 text-sm text-muted">
+        <span className="font-semibold tabular-nums text-ink">{money.format(saved)}</span> of {money.format(goal.target)}
+        {" · "}
+        {reached ? "🎉 Goal reached" : timeLeftLabel(goal.deadline)}
+      </p>
     </div>
   );
 }
@@ -144,61 +151,14 @@ function Confetti() {
   );
 }
 
-/* ---------- Screens ---------- */
-
-type SetupValues = { limit: string; spent: string; goalName: string; goalAmount: string; rate: string };
-
-const EMPTY_SETUP: SetupValues = { limit: "", spent: "", goalName: "", goalAmount: "", rate: "" };
-
-const STEP_COUNT = 4;
-
-function stepValid(step: number, v: SetupValues): boolean {
-  switch (step) {
-    case 0:
-      return Number(v.limit) > 0;
-    case 1:
-      return v.spent !== "" && Number(v.spent) >= 0;
-    case 2:
-      return v.goalName.trim().length > 0 && Number(v.goalAmount) > 0;
-    default:
-      return Number(v.rate) > 0;
-  }
-}
-
-function toValues(s: Setup | null): SetupValues {
-  if (!s) return EMPTY_SETUP;
-  return {
-    limit: String(s.limit),
-    spent: String(s.spent),
-    goalName: s.goalName,
-    goalAmount: String(s.goalAmount),
-    rate: String(s.savingsRate),
-  };
-}
-
-function fromValues(v: SetupValues): Setup {
-  return {
-    limit: Number(v.limit),
-    spent: Number(v.spent),
-    goalName: v.goalName.trim(),
-    goalAmount: Number(v.goalAmount),
-    savingsRate: Number(v.rate),
-  };
-}
-
-/** Keeps only digits and a single decimal point (max 2 decimals). */
-function cleanMoney(raw: string): string {
-  let s = raw.replace(/[^\d.]/g, "");
-  const dot = s.indexOf(".");
-  if (dot !== -1) s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, "").slice(0, 2);
-  return s.slice(0, 10);
-}
-
 function MoneyInput({
   value,
   onValue,
   ...props
-}: { value: string; onValue: (v: string) => void; ref?: React.Ref<HTMLInputElement> } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+}: { value: string; onValue: (v: string) => void; ref?: React.Ref<HTMLInputElement> } & Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  "value" | "onChange"
+>) {
   return (
     <div className="flex items-center rounded-2xl border-2 border-cream-dark bg-cream/60 px-5 transition focus-within:border-forest focus-within:bg-white focus-within:ring-4 focus-within:ring-forest/10">
       <span className="text-3xl font-semibold text-muted">$</span>
@@ -216,20 +176,14 @@ function MoneyInput({
   );
 }
 
-function BigTextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      type="text"
-      autoComplete="off"
-      className="w-full rounded-2xl border-2 border-cream-dark bg-cream/60 px-5 py-4 text-2xl font-semibold text-ink outline-none transition placeholder:text-muted/40 focus:border-forest focus:bg-white focus:ring-4 focus:ring-forest/10"
-    />
-  );
-}
+const bigInputClass =
+  "w-full rounded-2xl border-2 border-cream-dark bg-cream/60 px-5 py-4 text-2xl font-semibold text-ink outline-none transition placeholder:text-muted/40 focus:border-forest focus:bg-white focus:ring-4 focus:ring-forest/10";
+
+const STEP_COUNT = 4;
 
 function ProgressDots({ step }: { step: number }) {
   return (
-    <div className="flex items-center gap-2" aria-label={`Step ${step + 1} of ${STEP_COUNT}`}>
+    <div className="flex items-center gap-2" aria-label={step < STEP_COUNT ? `Step ${step + 1} of ${STEP_COUNT}` : "Setup complete"}>
       {Array.from({ length: STEP_COUNT }).map((_, i) => (
         <span
           key={i}
@@ -242,7 +196,43 @@ function ProgressDots({ step }: { step: number }) {
   );
 }
 
-type SetupDemo = { step: number; values: SetupValues };
+/* ---------- Setup flow ---------- */
+
+type GoalValues = { name: string; target: string; deadline: string; saved: string };
+
+const EMPTY_GOAL: GoalValues = { name: "", target: "", deadline: "", saved: "" };
+
+const DATE_CHIPS = [
+  { label: "2 weeks", iso: () => isoInDays(14) },
+  { label: "1 month", iso: () => isoInMonths(1) },
+  { label: "3 months", iso: () => isoInMonths(3) },
+];
+
+function stepValid(step: number, v: GoalValues): boolean {
+  switch (step) {
+    case 0:
+      return v.name.trim().length > 0;
+    case 1:
+      return Number(v.target) > 0;
+    case 2:
+      return daysUntil(v.deadline) >= 1;
+    case 3:
+      return v.saved !== "" && Number(v.saved) >= 0 && Number(v.saved) < Number(v.target);
+    default:
+      return true;
+  }
+}
+
+function toValues(g: Goal | null): GoalValues {
+  if (!g) return EMPTY_GOAL;
+  return { name: g.name, target: String(g.target), deadline: g.deadline, saved: String(g.saved) };
+}
+
+function fromValues(v: GoalValues): Goal {
+  return { name: v.name.trim(), target: Number(v.target), deadline: v.deadline, saved: Number(v.saved) || 0 };
+}
+
+type SetupDemo = { step: number; values: GoalValues };
 
 function SetupFlow({
   initial,
@@ -252,38 +242,43 @@ function SetupFlow({
   onWatchDemo,
   demo,
 }: {
-  initial: Setup | null;
-  onDone: (s: Setup) => void;
+  initial: Goal | null;
+  onDone: (g: Goal) => void;
   onCancel?: () => void;
   onTryDemo?: () => void;
   onWatchDemo?: () => void;
   demo?: SetupDemo;
 }) {
   const [ownStep, setOwnStep] = useState(0);
-  const [ownValues, setOwnValues] = useState<SetupValues>(() => toValues(initial));
+  const [ownValues, setOwnValues] = useState<GoalValues>(() => toValues(initial));
   const [dir, setDir] = useState<1 | -1>(1);
-  const costRef = useRef<HTMLInputElement>(null);
 
   const step = demo?.step ?? ownStep;
   const values = demo?.values ?? ownValues;
   const valid = stepValid(step, values);
-  const isLast = step === STEP_COUNT - 1;
-  const set = (field: keyof SetupValues) => (v: string) => setOwnValues((prev) => ({ ...prev, [field]: v }));
+  const isFinish = step === STEP_COUNT;
+  const set = (field: keyof GoalValues) => (v: string) => setOwnValues((prev) => ({ ...prev, [field]: v }));
+  const phrase = goalPhrase(values.name || "goal");
 
+  const goTo = (s: number) => {
+    setDir(s > step ? 1 : -1);
+    setOwnStep(s);
+  };
   const next = () => {
     if (demo || !valid) return;
-    if (isLast) return onDone(fromValues(values));
-    setDir(1);
-    setOwnStep(step + 1);
+    if (isFinish) return onDone(fromValues(values));
+    goTo(step + 1);
   };
   const back = () => {
     if (demo) return;
     if (step === 0) return onCancel?.();
-    setDir(-1);
-    setOwnStep(step - 1);
+    goTo(step - 1);
   };
 
   const common = { readOnly: !!demo, autoFocus: !demo };
+  const savedTooHigh = step === 3 && values.saved !== "" && Number(values.saved) >= Number(values.target);
+  const deadlineDays = daysUntil(values.deadline);
+  const finishPlan = isFinish ? plan(fromValues(values)) : null;
 
   return (
     <Card className="overflow-hidden">
@@ -308,58 +303,120 @@ function SetupFlow({
         <div key={step} className={dir === 1 ? "slide-in-right" : "slide-in-left"}>
           {step === 0 && (
             <>
-              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">What&apos;s your monthly spending limit?</h2>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">What are you saving for?</h2>
               <div className="mt-6">
-                <MoneyInput {...common} placeholder="1,500" aria-label="Monthly spending limit" value={values.limit} onValue={set("limit")} />
+                <input
+                  {...common}
+                  type="text"
+                  autoComplete="off"
+                  maxLength={40}
+                  placeholder="My birthday"
+                  aria-label="Goal name"
+                  value={values.name}
+                  onChange={(e) => set("name")(e.target.value)}
+                  className={bigInputClass}
+                />
               </div>
               <p className="mt-3 text-xs text-muted">Stored only on this device.</p>
             </>
           )}
+
           {step === 1 && (
             <>
-              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">How much have you spent so far this month?</h2>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">How much do you need?</h2>
               <div className="mt-6">
-                <MoneyInput {...common} placeholder="0" aria-label="Spent so far this month" value={values.spent} onValue={set("spent")} />
+                <MoneyInput {...common} placeholder="500" aria-label="Goal amount" value={values.target} onValue={set("target")} />
               </div>
             </>
           )}
+
           {step === 2 && (
             <>
-              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">What are you saving for?</h2>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">By when?</h2>
               <div className="mt-6">
-                <BigTextInput
+                <input
                   {...common}
-                  placeholder="Japan trip"
-                  aria-label="Savings goal name"
-                  value={values.goalName}
-                  maxLength={40}
-                  onChange={(e) => set("goalName")(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !(Number(values.goalAmount) > 0)) {
-                      e.preventDefault();
-                      costRef.current?.focus();
-                    }
-                  }}
+                  type="date"
+                  aria-label="Goal date"
+                  min={isoInDays(1)}
+                  value={values.deadline}
+                  onChange={(e) => set("deadline")(e.target.value)}
+                  className={`${bigInputClass} min-h-[68px] appearance-none`}
                 />
               </div>
-              <h3 className="mt-6 text-xl font-semibold tracking-tight">How much does it cost?</h3>
-              <div className="mt-3">
-                <MoneyInput ref={costRef} readOnly={!!demo} placeholder="3,000" aria-label="Goal cost" value={values.goalAmount} onValue={set("goalAmount")} />
+              <div className="mt-4 flex flex-wrap gap-2">
+                {DATE_CHIPS.map((chip) => {
+                  const iso = chip.iso();
+                  const active = values.deadline === iso;
+                  return (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      disabled={!!demo}
+                      onClick={() => set("deadline")(iso)}
+                      className={`rounded-full border px-4 py-2 text-sm font-medium transition ${
+                        active ? "border-forest bg-forest text-white" : "border-cream-dark bg-white text-ink hover:border-forest/40"
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
               </div>
+              <p className="mt-3 h-5 text-sm text-muted">
+                {values.deadline &&
+                  (deadlineDays >= 1
+                    ? `${timeLeftLabel(values.deadline)} from today`
+                    : "Pick a date after today")}
+              </p>
             </>
           )}
+
           {step === 3 && (
             <>
-              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">How much do you save each month?</h2>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">How much have you saved so far?</h2>
               <div className="mt-6">
-                <MoneyInput {...common} placeholder="300" aria-label="Monthly savings" value={values.rate} onValue={set("rate")} />
+                <MoneyInput {...common} placeholder="0" aria-label="Saved so far" value={values.saved} onValue={set("saved")} />
               </div>
+              <p className="mt-3 h-5 text-sm">
+                {savedTooHigh ? (
+                  <span className="text-amber-600">That already covers your {money.format(Number(values.target))} goal!</span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (demo) return;
+                      setOwnValues((prev) => ({ ...prev, saved: "0" }));
+                      goTo(4);
+                    }}
+                    className="font-medium text-forest underline-offset-4 hover:underline"
+                  >
+                    Starting from $0
+                  </button>
+                )}
+              </p>
             </>
+          )}
+
+          {isFinish && finishPlan && (
+            <div className="text-center">
+              <div className="animate-pop mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-forest-light text-3xl">🎯</div>
+              <h2 className="mt-5 text-[28px] font-semibold leading-tight tracking-tight">
+                Save <span className="text-forest">{money.format(finishPlan.weekly)}</span> a week to hit your {phrase} goal
+              </h2>
+              <p className="mt-3 text-sm text-muted">
+                {money.format(finishPlan.remaining)} to go · {plural(finishPlan.weeks, "week")}
+              </p>
+              <div className="mt-6 text-left">
+                <GoalProgress goal={fromValues(values)} />
+              </div>
+            </div>
           )}
         </div>
 
-        <PrimaryButton type="submit" disabled={!valid} className="mt-8">
-          {isLast ? "Start pausing" : "Next"}
+        {/* key remounts the button so autoFocus fires on the finish screen (Enter = Start pausing) */}
+        <PrimaryButton key={isFinish ? "finish" : "next"} type="submit" disabled={!valid} className="mt-8" autoFocus={isFinish && !demo}>
+          {isFinish ? "Start pausing" : "Next"}
         </PrimaryButton>
       </form>
 
@@ -381,17 +438,19 @@ function SetupFlow({
   );
 }
 
+/* ---------- Pause ---------- */
+
 type PauseDemo = { name: string; price: string };
 
 function PauseCard({
-  setup,
+  goal,
   onPause,
-  onEditSetup,
+  onEditGoal,
   demo,
 }: {
-  setup: Setup;
+  goal: Goal;
   onPause: (item: Item) => void;
-  onEditSetup: () => void;
+  onEditGoal: () => void;
   demo?: PauseDemo;
 }) {
   const [ownName, setName] = useState("");
@@ -399,50 +458,51 @@ function PauseCard({
   const [ownPrice, setPrice] = useState("");
   const name = demo?.name ?? ownName;
   const price = demo?.price ?? ownPrice;
-  const remaining = Math.max(setup.limit - setup.spent, 0);
   const derivedName = name.trim() || nameFromLink(link.trim());
   const valid = derivedName && Number(price) > 0;
 
   return (
-    <Card>
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">Step 2 · Pause</p>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight">What are you about to buy?</h2>
+    <div className="space-y-4">
+      <Card className="!p-5">
+        <div className="flex items-center justify-between gap-4">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">Your goal</p>
+          <button onClick={onEditGoal} className="shrink-0 whitespace-nowrap text-sm font-medium text-forest underline-offset-4 hover:underline">
+            Edit goal
+          </button>
         </div>
-        <button onClick={onEditSetup} className="shrink-0 whitespace-nowrap text-sm font-medium text-forest underline-offset-4 hover:underline">
-          Edit setup
-        </button>
-      </div>
+        <div className="mt-2">
+          <GoalProgress goal={goal} />
+        </div>
+      </Card>
 
-      <div className="mt-5 rounded-2xl bg-cream/70 px-4 py-3">
-        <p className="text-xs text-muted">Left in your Spending pod</p>
-        <p className="text-3xl font-semibold tabular-nums text-forest">{money.format(remaining)}</p>
-      </div>
-
-      <form
-        className="mt-6 space-y-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!valid || demo) return;
-          onPause({ name: derivedName, price: Number(price), link: link.trim() });
-        }}
-      >
-        <Field label="Item name" placeholder="Noise-cancelling headphones" readOnly={!!demo} value={name} onChange={(e) => setName(e.target.value)} />
-        <Field label="Product link" hint="(optional)" type="url" placeholder="https://…" readOnly={!!demo} value={demo ? "" : link} onChange={(e) => setLink(e.target.value)} />
-        <Field label="Price" type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoComplete="off" placeholder="249" readOnly={!!demo} value={price} onChange={(e) => setPrice(cleanMoney(e.target.value))} />
-        <PrimaryButton type="submit" disabled={!valid}>
-          Pause &amp; think
-        </PrimaryButton>
-      </form>
-    </Card>
+      <Card>
+        <h2 className="text-2xl font-semibold tracking-tight">What are you about to buy?</h2>
+        <form
+          className="mt-6 space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!valid || demo) return;
+            onPause({ name: derivedName, price: Number(price), link: link.trim() });
+          }}
+        >
+          <Field label="Item name" placeholder="Noise-cancelling headphones" readOnly={!!demo} value={name} onChange={(e) => setName(e.target.value)} />
+          <Field label="Product link" hint="(optional)" type="url" placeholder="https://…" readOnly={!!demo} value={demo ? "" : link} onChange={(e) => setLink(e.target.value)} />
+          <Field label="Price" type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoComplete="off" placeholder="120" readOnly={!!demo} value={price} onChange={(e) => setPrice(cleanMoney(e.target.value))} />
+          <PrimaryButton type="submit" disabled={!valid}>
+            Pause &amp; think
+          </PrimaryButton>
+        </form>
+      </Card>
+    </div>
   );
 }
 
+/* ---------- Result ---------- */
+
 function ResultCard({
-  setup,
+  goal,
   item,
-  analysis,
+  impact,
   coach,
   coachLoading,
   onSave,
@@ -450,9 +510,9 @@ function ResultCard({
   onBack,
   highlight,
 }: {
-  setup: Setup;
+  goal: Goal;
   item: Item;
-  analysis: Analysis;
+  impact: ItemImpact;
   coach: string;
   coachLoading: boolean;
   onSave: () => void;
@@ -462,10 +522,13 @@ function ResultCard({
 }) {
   const [confirm, setConfirm] = useState("");
   const unlocked = confirm.trim() === CONFIRM_PHRASE;
-  const fromSavings = analysis.pod === "Savings";
+  const phrase = goalPhrase(goal.name);
   const alertRef = useRef<HTMLDivElement>(null);
   const saveRef = useRef<HTMLDivElement>(null);
   const glow = "rounded-2xl ring-4 ring-amber-300 ring-offset-4 ring-offset-white demo-glow";
+  const pct = impact.percentOfLeft;
+  const pctColor = pct === null ? "text-forest" : pct >= 100 ? "text-red-600" : impact.atRisk ? "text-amber-600" : "text-forest";
+  const barColor = pct === null ? "bg-forest" : pct >= 100 ? "bg-red-500" : impact.atRisk ? "bg-amber-500" : "bg-forest";
 
   useEffect(() => {
     const el = highlight === "alert" ? alertRef.current : highlight === "save" ? saveRef.current : null;
@@ -483,46 +546,41 @@ function ResultCard({
         <p className="text-5xl font-semibold tracking-tight tabular-nums">{money.format(item.price)}</p>
       </div>
 
-      <div
-        className={`mt-6 flex items-center gap-3 rounded-2xl px-4 py-3 ${
-          fromSavings ? "bg-red-50 text-red-700" : "bg-forest-light text-forest"
-        }`}
-      >
-        <span className="text-xl" aria-hidden>{fromSavings ? "⚠︎" : "●"}</span>
-        <div>
-          <p className="text-xs uppercase tracking-wider opacity-70">Comes from</p>
-          <p className="font-semibold">
-            {analysis.pod} Pod
-            {fromSavings && (
-              <span className="font-normal"> · exceeds the {money.format(analysis.remaining)} left to spend</span>
-            )}
-          </p>
-        </div>
-      </div>
-
       <div className="mt-6">
-        <ProgressBar percent={analysis.percentAfter} />
-        {analysis.percentAfter >= 80 && (
+        {pct === null ? (
+          <p className="text-[15px] text-forest">🎉 Your {phrase} goal is already funded. This would come out of it.</p>
+        ) : (
+          <>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-sm text-muted">of what&apos;s left for your {phrase}</span>
+              <span className={`text-4xl font-semibold tabular-nums ${pctColor}`}>{formatPercent(pct)}</span>
+            </div>
+            <div className="mt-3 h-3 w-full overflow-hidden rounded-full bg-cream-dark">
+              <div className={`h-full rounded-full transition-all duration-700 ${barColor}`} style={{ width: `${Math.min(pct, 100)}%` }} />
+            </div>
+            <p className="mt-2 text-xs text-muted">{money.format(impact.remaining)} still to save</p>
+          </>
+        )}
+        {impact.atRisk && (
           <div ref={alertRef} className={`mt-3 transition-all ${highlight === "alert" ? `${glow} bg-amber-50 px-3 py-2` : ""}`}>
-            {analysis.percentAfter >= 100 ? (
-              <p className="text-sm font-medium text-red-600">🚫 This goes over your limit</p>
-            ) : (
-              <p className="text-sm font-medium text-amber-600">⚠️ This puts you past your 80% alert</p>
-            )}
+            <p className="text-sm font-medium text-amber-600">⚠️ This puts your {phrase} at risk</p>
           </div>
         )}
       </div>
 
-      <div className="mt-6 rounded-2xl bg-cream/70 p-5">
-        <p className="text-sm text-muted">This costs</p>
-        <p className="mt-1 text-4xl font-semibold tabular-nums text-forest">
-          {analysis.daysOfSavings === null ? "-" : analysis.daysOfSavings < 10 ? analysis.daysOfSavings.toFixed(1) : Math.round(analysis.daysOfSavings)}{" "}
-          <span className="text-xl font-medium">days</span>
+      <div className="mt-6 space-y-3 rounded-2xl bg-cream/70 p-5">
+        <p className="text-[15px] leading-snug text-ink">
+          You&apos;d need to save{" "}
+          <span className="text-2xl font-semibold tabular-nums text-forest">{money.format(impact.weeklyAfter)}/week</span>
+          {impact.weekly > 0 && (
+            <>
+              {" "}instead of <span className="font-semibold tabular-nums">{money.format(impact.weekly)}</span>
+            </>
+          )}
         </p>
-        <p className="text-sm text-muted">of your {setup.goalName} savings</p>
-        {setup.goalAmount > 0 && (
-          <p className="mt-2 text-sm font-medium text-forest">
-            = {formatPercent((item.price / setup.goalAmount) * 100)} of your {money.format(setup.goalAmount)} {setup.goalName} goal
+        {impact.slipWeeks !== null && (
+          <p className="text-[15px] text-ink">
+            Or your goal slips <span className="font-semibold tabular-nums text-forest">{plural(impact.slipWeeks, "week")}</span>
           </p>
         )}
       </div>
@@ -573,17 +631,35 @@ function ResultCard({
   );
 }
 
-function CelebrationCard({ amount, total, onNext }: { amount: number; total: number; onNext: () => void }) {
+function CelebrationCard({ goal, amount, total, onNext }: { goal: Goal; amount: number; total: number; onNext: () => void }) {
+  // Start the bar at the old value, then animate it up to the new one.
+  const [shownSaved, setShownSaved] = useState(Math.max(goal.saved - amount, 0));
+  useEffect(() => {
+    const t = setTimeout(() => setShownSaved(goal.saved), 350);
+    return () => clearTimeout(t);
+  }, [goal.saved]);
+  const { weekly, remaining } = plan(goal);
+
   return (
     <Card className="relative overflow-hidden text-center">
       <Confetti />
-      <div className="animate-pop mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-forest text-4xl text-white">
-        ✓
-      </div>
+      <div className="animate-pop mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-forest text-4xl text-white">✓</div>
       <h2 className="mt-5 text-2xl font-semibold tracking-tight">Nice pause.</h2>
-      <p className="mt-1 text-muted">You kept {money.format(amount)} in your pocket.</p>
-      <div className="mt-6 rounded-2xl bg-forest-light p-5">
-        <p className="text-sm text-forest/80">Money saved with Pause</p>
+      <p className="mt-1 text-muted">
+        {money.format(amount)} moved toward your {goalPhrase(goal.name)}.
+      </p>
+
+      <div className="mt-6 rounded-2xl border border-cream-dark p-4 text-left">
+        <GoalProgress goal={goal} saved={shownSaved} />
+        {remaining > 0 && (
+          <p className="mt-3 text-sm text-forest">
+            New weekly target: <span className="font-semibold tabular-nums">{money.format(weekly)}/week</span>
+          </p>
+        )}
+      </div>
+
+      <div className="mt-4 rounded-2xl bg-forest-light p-5">
+        <p className="text-sm text-forest/80">Money protected with Pause</p>
         <p className="mt-1 text-5xl font-semibold tabular-nums text-forest">{money.format(total)}</p>
       </div>
       <PrimaryButton className="mt-6" onClick={onNext}>
@@ -593,24 +669,21 @@ function CelebrationCard({ amount, total, onNext }: { amount: number; total: num
   );
 }
 
-function BoughtCard({ item, setup, onNext }: { item: Item; setup: Setup; onNext: () => void }) {
-  const percent = setup.limit > 0 ? (setup.spent / setup.limit) * 100 : 100;
-  const left = setup.limit - setup.spent;
+function BoughtCard({ goal, item, onNext }: { goal: Goal; item: Item; onNext: () => void }) {
+  const { weekly, remaining } = plan(goal);
   return (
     <Card className="text-center">
       <h2 className="text-2xl font-semibold tracking-tight">Enjoy it, mindfully.</h2>
       <p className="mt-2 text-muted">
-        We&apos;ve added {money.format(item.price)} for {item.name} to this month&apos;s spending.
+        {item.name} for {money.format(item.price)}. Your goal is still here when you&apos;re ready.
       </p>
-      <div className="mt-6 text-left">
-        <ProgressBar percent={percent} label="Spending limit used" />
-      </div>
-      <div className="mt-5 rounded-2xl bg-cream/70 px-4 py-3 text-left">
-        <p className="text-xs text-muted">Left in your Spending pod</p>
-        <p className={`text-3xl font-semibold tabular-nums ${left < 0 ? "text-red-600" : "text-forest"}`}>
-          {money.format(Math.max(left, 0))}
-        </p>
-        {left < 0 && <p className="mt-1 text-sm text-red-600">{money.format(-left)} over your limit</p>}
+      <div className="mt-6 rounded-2xl border border-cream-dark p-4 text-left">
+        <GoalProgress goal={goal} />
+        {remaining > 0 && (
+          <p className="mt-3 text-sm text-forest">
+            Stay on track: save <span className="font-semibold tabular-nums">{money.format(weekly)}/week</span>
+          </p>
+        )}
       </div>
       {item.link && (
         <a href={item.link} target="_blank" rel="noopener noreferrer" className="mt-4 inline-block text-sm font-medium text-forest underline underline-offset-4">
@@ -626,14 +699,13 @@ function BoughtCard({ item, setup, onNext }: { item: Item; setup: Setup; onNext:
 
 /* ---------- Demo ---------- */
 
-const DEMO_SETUP: Setup = { limit: 1000, spent: 760, goalName: "Birthday", goalAmount: 500, savingsRate: 50 };
+const demoGoal = (): Goal => ({ name: "My birthday", target: 500, deadline: isoInDays(42), saved: 150 });
 const DEMO_ITEM: Item = { name: "AirPods", price: 120, link: "" };
-const DEMO_COACH = "Give the AirPods a 24-hour pause. If you still want them tomorrow, they'll still be there.";
 
 type DemoState = {
   screen: "setup" | "pause" | "result";
   step: number;
-  values: SetupValues;
+  values: GoalValues;
   itemName: string;
   itemPrice: string;
   highlight?: "alert" | "save";
@@ -643,10 +715,10 @@ type DemoState = {
 const DEMO_START: DemoState = {
   screen: "setup",
   step: 0,
-  values: EMPTY_SETUP,
+  values: EMPTY_GOAL,
   itemName: "",
   itemPrice: "",
-  caption: "Tell Pause your monthly spending limit",
+  caption: "Start with what you're saving for",
 };
 
 /** Builds the scripted timeline: [time in ms, state update]. */
@@ -657,36 +729,37 @@ function buildDemoScript(): { events: [number, (s: DemoState) => DemoState][]; t
     t += dt;
     events.push([t, fn]);
   };
-  const typeSetup = (field: keyof SetupValues, text: string) => {
-    for (let i = 1; i <= text.length; i++) at(90, (s) => ({ ...s, values: { ...s.values, [field]: text.slice(0, i) } }));
+  const typeGoal = (field: keyof GoalValues, text: string) => {
+    for (let i = 1; i <= text.length; i++) at(80, (s) => ({ ...s, values: { ...s.values, [field]: text.slice(0, i) } }));
   };
   const typeItem = (field: "itemName" | "itemPrice", text: string) => {
-    for (let i = 1; i <= text.length; i++) at(90, (s) => ({ ...s, [field]: text.slice(0, i) }));
+    for (let i = 1; i <= text.length; i++) at(80, (s) => ({ ...s, [field]: text.slice(0, i) }));
   };
+  const g = demoGoal();
 
-  typeSetup("limit", "1000");
-  at(650, (s) => ({ ...s, step: 1, caption: "…and what you've spent so far" }));
-  typeSetup("spent", "760");
-  at(650, (s) => ({ ...s, step: 2, caption: "Pick something to save for" }));
-  typeSetup("goalName", "Birthday");
-  at(200, (s) => s);
-  typeSetup("goalAmount", "500");
-  at(650, (s) => ({ ...s, step: 3, caption: "…and how much you save each month" }));
-  typeSetup("rate", "50");
-  at(750, (s) => ({ ...s, screen: "pause", caption: "Tempted? Pause first." }));
-  typeItem("itemName", "AirPods");
+  typeGoal("name", g.name);
+  at(650, (s) => ({ ...s, step: 1, caption: "…how much you need" }));
+  typeGoal("target", "500");
+  at(650, (s) => ({ ...s, step: 2, caption: "…and by when: 6 weeks out" }));
+  at(600, (s) => ({ ...s, values: { ...s.values, deadline: g.deadline } }));
+  at(800, (s) => ({ ...s, step: 3, caption: "…and what you've saved so far" }));
+  typeGoal("saved", "150");
+  at(650, (s) => ({ ...s, step: 4, caption: "Pause turns it into a weekly target" }));
+  at(1800, (s) => ({ ...s, screen: "pause", caption: "Tempted? Pause first." }));
+  typeItem("itemName", DEMO_ITEM.name);
   at(150, (s) => s);
   typeItem("itemPrice", "120");
-  at(750, (s) => ({ ...s, screen: "result", caption: "See where it comes from, and what it really costs" }));
-  at(2600, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this pushes you past your 80% alert" }));
-  at(2800, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” and watch your savings grow" }));
-  t += 3000;
+  at(700, (s) => ({ ...s, screen: "result", caption: "See what it really costs your goal" }));
+  at(2400, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your birthday at risk" }));
+  at(2500, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” to protect your goal" }));
+  t += 2800;
   return { events, total: t };
 }
 
 function DemoWalkthrough({ onExit }: { onExit: () => void }) {
   const [state, setState] = useState<DemoState>(DEMO_START);
   const [{ events, total }] = useState(buildDemoScript);
+  const [goal] = useState(demoGoal);
 
   useEffect(() => {
     const timers = events.map(([ms, fn]) => setTimeout(() => setState(fn), ms));
@@ -703,18 +776,16 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
   return (
     <>
       <div className="pointer-events-none select-none" aria-hidden>
-        {state.screen === "setup" && (
-          <SetupFlow initial={null} onDone={noop} demo={{ step: state.step, values: state.values }} />
-        )}
+        {state.screen === "setup" && <SetupFlow initial={null} onDone={noop} demo={{ step: state.step, values: state.values }} />}
         {state.screen === "pause" && (
-          <PauseCard setup={DEMO_SETUP} onPause={noop} onEditSetup={noop} demo={{ name: state.itemName, price: state.itemPrice }} />
+          <PauseCard goal={goal} onPause={noop} onEditGoal={noop} demo={{ name: state.itemName, price: state.itemPrice }} />
         )}
         {state.screen === "result" && (
           <ResultCard
-            setup={DEMO_SETUP}
+            goal={goal}
             item={DEMO_ITEM}
-            analysis={analyze(DEMO_SETUP, DEMO_ITEM.price)}
-            coach={DEMO_COACH}
+            impact={itemImpact(goal, DEMO_ITEM.price)}
+            coach={fallbackCoachLine(goal.name)}
             coachLoading={false}
             onSave={noop}
             onBuy={noop}
@@ -749,24 +820,24 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
 type View = "setup" | "pause" | "result" | "saved" | "bought" | "demo";
 
 export default function PauseApp() {
-  const [setup, setSetup] = useState<Setup | null>(() => loadSetup());
-  const [savedTotal, setSavedTotal] = useState<number>(() => loadSaved());
-  const [view, setView] = useState<View>(() => (loadSetup() ? "pause" : "setup"));
+  const [goal, setGoal] = useState<Goal | null>(() => loadGoal());
+  const [protectedTotal, setProtectedTotal] = useState<number>(() => loadProtected());
+  const [view, setView] = useState<View>(() => (loadGoal() ? "pause" : "setup"));
   const [item, setItem] = useState<Item | null>(null);
   const [coach, setCoach] = useState("");
   const [coachLoading, setCoachLoading] = useState(false);
 
-  const persistSetup = (s: Setup) => {
-    setSetup(s);
-    localStorage.setItem(SETUP_KEY, JSON.stringify(s));
+  const persistGoal = (g: Goal) => {
+    setGoal(g);
+    localStorage.setItem(GOAL_KEY, JSON.stringify(g));
   };
 
   const handlePause = async (it: Item) => {
-    if (!setup) return;
+    if (!goal) return;
     setItem(it);
     setView("result");
     setCoachLoading(true);
-    const a = analyze(setup, it.price);
+    const impact = itemImpact(goal, it.price);
     try {
       const res = await fetch("/api/coach", {
         method: "POST",
@@ -774,16 +845,20 @@ export default function PauseApp() {
         body: JSON.stringify({
           itemName: it.name,
           price: it.price,
-          pod: a.pod,
-          percentUsed: a.percentAfter,
-          goalName: setup.goalName,
-          daysOfSavings: a.daysOfSavings,
+          goalName: goal.name,
+          target: goal.target,
+          saved: goal.saved,
+          weeksLeft: weeksUntil(goal.deadline),
+          weeklyNow: impact.weekly,
+          weeklyAfter: impact.weeklyAfter,
+          slipWeeks: impact.slipWeeks,
+          percentOfLeft: impact.percentOfLeft,
         }),
       });
       const data = await res.json();
-      setCoach(data.line);
+      setCoach(data.line || fallbackCoachLine(goal.name));
     } catch {
-      setCoach(`Give the ${it.name} a 24-hour pause. If you still want it tomorrow, it'll still be there.`);
+      setCoach(fallbackCoachLine(goal.name));
     } finally {
       setCoachLoading(false);
     }
@@ -795,16 +870,16 @@ export default function PauseApp() {
   }, []);
 
   const handleSave = () => {
-    if (!item) return;
-    const total = savedTotal + item.price;
-    setSavedTotal(total);
-    localStorage.setItem(SAVED_KEY, String(total));
+    if (!item || !goal) return;
+    const total = protectedTotal + item.price;
+    setProtectedTotal(total);
+    localStorage.setItem(PROTECTED_KEY, String(total));
+    persistGoal({ ...goal, saved: goal.saved + item.price });
     setView("saved");
   };
 
   const handleBuy = () => {
-    if (!item || !setup) return;
-    persistSetup({ ...setup, spent: setup.spent + item.price });
+    if (!item) return;
     setView("bought");
   };
 
@@ -820,13 +895,13 @@ export default function PauseApp() {
           </span>
           <div className="leading-tight">
             <p className="text-lg font-semibold tracking-tight">Wyroe Pause</p>
-            <p className="text-xs text-muted">Breathe before you buy</p>
+            <p className="text-xs text-muted">Save for what matters</p>
           </div>
         </div>
-        {savedTotal > 0 && (
+        {protectedTotal > 0 && view !== "demo" && (
           <div className="text-right leading-tight">
-            <p className="text-[11px] text-muted">Saved with Pause</p>
-            <p className="font-semibold tabular-nums text-forest">{money.format(savedTotal)}</p>
+            <p className="text-[11px] text-muted">Protected with Pause</p>
+            <p className="font-semibold tabular-nums text-forest">{money.format(protectedTotal)}</p>
           </div>
         )}
       </header>
@@ -834,26 +909,26 @@ export default function PauseApp() {
       <main className="flex-1">
         {view === "setup" && (
           <SetupFlow
-            initial={setup}
-            onDone={(s) => {
-              persistSetup(s);
+            initial={goal}
+            onDone={(g) => {
+              persistGoal(g);
               setView("pause");
             }}
-            onCancel={setup ? () => setView("pause") : undefined}
+            onCancel={goal ? () => setView("pause") : undefined}
             onTryDemo={() => {
-              persistSetup(DEMO_SETUP);
+              persistGoal(demoGoal());
               setView("pause");
             }}
             onWatchDemo={() => setView("demo")}
           />
         )}
         {view === "demo" && <DemoWalkthrough onExit={exitDemo} />}
-        {view === "pause" && setup && <PauseCard setup={setup} onPause={handlePause} onEditSetup={() => setView("setup")} />}
-        {view === "result" && setup && item && (
+        {view === "pause" && goal && <PauseCard goal={goal} onPause={handlePause} onEditGoal={() => setView("setup")} />}
+        {view === "result" && goal && item && (
           <ResultCard
-            setup={setup}
+            goal={goal}
             item={item}
-            analysis={analyze(setup, item.price)}
+            impact={itemImpact(goal, item.price)}
             coach={coach}
             coachLoading={coachLoading}
             onSave={handleSave}
@@ -861,8 +936,10 @@ export default function PauseApp() {
             onBack={() => setView("pause")}
           />
         )}
-        {view === "saved" && item && <CelebrationCard amount={item.price} total={savedTotal} onNext={() => setView("pause")} />}
-        {view === "bought" && item && setup && <BoughtCard item={item} setup={setup} onNext={() => setView("pause")} />}
+        {view === "saved" && goal && item && (
+          <CelebrationCard goal={goal} amount={item.price} total={protectedTotal} onNext={() => setView("pause")} />
+        )}
+        {view === "bought" && goal && item && <BoughtCard goal={goal} item={item} onNext={() => setView("pause")} />}
       </main>
 
       <footer className="mt-10 text-center text-xs text-muted">

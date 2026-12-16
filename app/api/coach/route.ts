@@ -1,27 +1,25 @@
 // Server-only: the Fireworks key is read from the environment here and never
 // sent to the browser.
 
+import { fallbackCoachLine } from "@/lib/goal";
+
 const FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions";
 const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
 
 type CoachRequest = {
   itemName?: string;
   price?: number;
-  pod?: "Spending" | "Savings";
-  percentUsed?: number;
   goalName?: string;
-  daysOfSavings?: number;
+  target?: number;
+  saved?: number;
+  weeksLeft?: number;
+  weeklyNow?: number;
+  weeklyAfter?: number;
+  slipWeeks?: number | null;
+  percentOfLeft?: number | null;
 };
 
-function fallbackLine(itemName: string, price: number, pod: string): string {
-  if (pod === "Savings") {
-    return `This ${itemName} would dip into your savings. Sleep on it for 24 hours. If you still want it tomorrow, it'll still be there.`;
-  }
-  if (price >= 50) {
-    return `Try a 24-hour pause on the ${itemName}. Check if a second-hand or older model gets you 80% of the joy for half the price.`;
-  }
-  return `Before buying the ${itemName}, check if you already own something that does the job. Small buys add up quietly.`;
-}
+const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 export async function POST(request: Request) {
   let body: CoachRequest = {};
@@ -32,28 +30,37 @@ export async function POST(request: Request) {
   }
 
   const itemName = String(body.itemName ?? "this item").slice(0, 120);
-  const price = Number(body.price) || 0;
-  const pod = body.pod === "Savings" ? "Savings" : "Spending";
-  const fallback = fallbackLine(itemName, price, pod);
+  const goalName = String(body.goalName ?? "goal").slice(0, 60) || "goal";
+  const price = num(body.price) ?? 0;
+  const fallback = fallbackCoachLine(goalName);
 
   const apiKey = process.env.FIREWORKS_API_KEY;
   if (!apiKey) {
     return Response.json({ line: fallback, source: "fallback" });
   }
 
-  const prompt = [
-    `Someone is about to impulse-buy "${itemName}" for $${price.toFixed(2)}.`,
-    `It would come from their ${pod} pod.`,
-    body.percentUsed != null
-      ? `After this buy they'd have used ${Math.round(body.percentUsed)}% of their monthly spending limit.`
-      : "",
-    body.goalName && body.daysOfSavings != null
-      ? `It equals ${body.daysOfSavings.toFixed(1)} days of saving toward their "${body.goalName}" goal.`
-      : "",
-    "Reply with ONE short, warm, non-judgmental sentence (max 30 words) suggesting either one specific cheaper alternative or a 24-hour wait. No preamble, no quotes, no emojis.",
+  const target = num(body.target);
+  const saved = num(body.saved);
+  const weeksLeft = num(body.weeksLeft);
+  const weeklyNow = num(body.weeklyNow);
+  const weeklyAfter = num(body.weeklyAfter);
+  const slipWeeks = num(body.slipWeeks);
+  const percentOfLeft = num(body.percentOfLeft);
+
+  const facts = [
+    `They're saving for "${goalName}".`,
+    target != null && saved != null ? `Target $${target}, saved $${saved} so far.` : "",
+    weeksLeft != null ? `${weeksLeft} weeks left.` : "",
+    `They're tempted to buy "${itemName}" for $${price.toFixed(2)}.`,
+    percentOfLeft != null ? `That's ${Math.round(percentOfLeft)}% of what's left to save.` : "",
+    weeklyNow != null && weeklyAfter != null ? `It would raise their weekly saving from $${weeklyNow} to $${weeklyAfter}.` : "",
+    slipWeeks != null ? `Or the goal slips ${slipWeeks} week${slipWeeks === 1 ? "" : "s"}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
+
+  const instruction =
+    "Reply with ONE short, warm, non-judgmental sentence (max 25 words) that names their goal and nudges them to wait 24 hours or pick a cheaper alternative. No preamble, no quotes, no emojis.";
 
   try {
     const res = await fetch(FIREWORKS_URL, {
@@ -68,9 +75,9 @@ export async function POST(request: Request) {
           {
             role: "system",
             content:
-              "You are Pause, a calm, kind money coach that helps people avoid impulse buys.",
+              "You are Pause, a calm, kind money coach. You help people protect a savings goal they care about from impulse buys.",
           },
-          { role: "user", content: prompt },
+          { role: "user", content: `${facts} ${instruction}` },
         ],
         max_tokens: 80,
         temperature: 0.7,
