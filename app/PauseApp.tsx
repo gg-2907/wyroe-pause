@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Setup = {
   limit: number;
@@ -146,59 +146,259 @@ function Confetti() {
 
 /* ---------- Screens ---------- */
 
-function SetupCard({ initial, onSave }: { initial: Setup | null; onSave: (s: Setup) => void }) {
-  const [limit, setLimit] = useState(initial?.limit?.toString() ?? "");
-  const [spent, setSpent] = useState(initial?.spent?.toString() ?? "");
-  const [goalName, setGoalName] = useState(initial?.goalName ?? "");
-  const [goalAmount, setGoalAmount] = useState(initial?.goalAmount?.toString() ?? "");
-  const [rate, setRate] = useState(initial?.savingsRate?.toString() ?? "");
+type SetupValues = { limit: string; spent: string; goalName: string; goalAmount: string; rate: string };
 
-  const valid = Number(limit) > 0 && spent !== "" && Number(spent) >= 0 && goalName.trim() && Number(goalAmount) > 0 && Number(rate) > 0;
+const EMPTY_SETUP: SetupValues = { limit: "", spent: "", goalName: "", goalAmount: "", rate: "" };
+
+const STEP_COUNT = 4;
+
+function stepValid(step: number, v: SetupValues): boolean {
+  switch (step) {
+    case 0:
+      return Number(v.limit) > 0;
+    case 1:
+      return v.spent !== "" && Number(v.spent) >= 0;
+    case 2:
+      return v.goalName.trim().length > 0 && Number(v.goalAmount) > 0;
+    default:
+      return Number(v.rate) > 0;
+  }
+}
+
+function toValues(s: Setup | null): SetupValues {
+  if (!s) return EMPTY_SETUP;
+  return {
+    limit: String(s.limit),
+    spent: String(s.spent),
+    goalName: s.goalName,
+    goalAmount: String(s.goalAmount),
+    rate: String(s.savingsRate),
+  };
+}
+
+function fromValues(v: SetupValues): Setup {
+  return {
+    limit: Number(v.limit),
+    spent: Number(v.spent),
+    goalName: v.goalName.trim(),
+    goalAmount: Number(v.goalAmount),
+    savingsRate: Number(v.rate),
+  };
+}
+
+/** Keeps only digits and a single decimal point (max 2 decimals). */
+function cleanMoney(raw: string): string {
+  let s = raw.replace(/[^\d.]/g, "");
+  const dot = s.indexOf(".");
+  if (dot !== -1) s = s.slice(0, dot + 1) + s.slice(dot + 1).replace(/\./g, "").slice(0, 2);
+  return s.slice(0, 10);
+}
+
+function MoneyInput({
+  value,
+  onValue,
+  ...props
+}: { value: string; onValue: (v: string) => void; ref?: React.Ref<HTMLInputElement> } & Omit<React.InputHTMLAttributes<HTMLInputElement>, "value" | "onChange">) {
+  return (
+    <div className="flex items-center rounded-2xl border-2 border-cream-dark bg-cream/60 px-5 transition focus-within:border-forest focus-within:bg-white focus-within:ring-4 focus-within:ring-forest/10">
+      <span className="text-3xl font-semibold text-muted">$</span>
+      <input
+        {...props}
+        type="text"
+        inputMode="decimal"
+        pattern="[0-9]*[.]?[0-9]*"
+        autoComplete="off"
+        value={value}
+        onChange={(e) => onValue(cleanMoney(e.target.value))}
+        className="w-full min-w-0 bg-transparent py-4 pl-2 text-4xl font-semibold tabular-nums text-ink outline-none placeholder:text-muted/40"
+      />
+    </div>
+  );
+}
+
+function BigTextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  return (
+    <input
+      {...props}
+      type="text"
+      autoComplete="off"
+      className="w-full rounded-2xl border-2 border-cream-dark bg-cream/60 px-5 py-4 text-2xl font-semibold text-ink outline-none transition placeholder:text-muted/40 focus:border-forest focus:bg-white focus:ring-4 focus:ring-forest/10"
+    />
+  );
+}
+
+function ProgressDots({ step }: { step: number }) {
+  return (
+    <div className="flex items-center gap-2" aria-label={`Step ${step + 1} of ${STEP_COUNT}`}>
+      {Array.from({ length: STEP_COUNT }).map((_, i) => (
+        <span
+          key={i}
+          className={`h-2.5 rounded-full transition-all duration-300 ${
+            i === step ? "w-6 bg-forest" : i < step ? "w-2.5 bg-forest" : "w-2.5 bg-cream-dark"
+          }`}
+        />
+      ))}
+    </div>
+  );
+}
+
+type SetupDemo = { step: number; values: SetupValues };
+
+function SetupFlow({
+  initial,
+  onDone,
+  onCancel,
+  onTryDemo,
+  onWatchDemo,
+  demo,
+}: {
+  initial: Setup | null;
+  onDone: (s: Setup) => void;
+  onCancel?: () => void;
+  onTryDemo?: () => void;
+  onWatchDemo?: () => void;
+  demo?: SetupDemo;
+}) {
+  const [ownStep, setOwnStep] = useState(0);
+  const [ownValues, setOwnValues] = useState<SetupValues>(() => toValues(initial));
+  const [dir, setDir] = useState<1 | -1>(1);
+  const costRef = useRef<HTMLInputElement>(null);
+
+  const step = demo?.step ?? ownStep;
+  const values = demo?.values ?? ownValues;
+  const valid = stepValid(step, values);
+  const isLast = step === STEP_COUNT - 1;
+  const set = (field: keyof SetupValues) => (v: string) => setOwnValues((prev) => ({ ...prev, [field]: v }));
+
+  const next = () => {
+    if (demo || !valid) return;
+    if (isLast) return onDone(fromValues(values));
+    setDir(1);
+    setOwnStep(step + 1);
+  };
+  const back = () => {
+    if (demo) return;
+    if (step === 0) return onCancel?.();
+    setDir(-1);
+    setOwnStep(step - 1);
+  };
+
+  const common = { readOnly: !!demo, autoFocus: !demo };
 
   return (
-    <Card>
-      <p className="text-xs font-semibold uppercase tracking-[0.2em] text-forest/70">Step 1 · Setup</p>
-      <h2 className="mt-2 text-2xl font-semibold tracking-tight">Your month at a glance</h2>
-      <p className="mt-1 text-sm text-muted">Stored only on this device.</p>
+    <Card className="overflow-hidden">
+      <div className="flex h-6 items-center justify-between">
+        {step > 0 || onCancel ? (
+          <button type="button" onClick={back} className="text-sm font-medium text-muted hover:text-forest">
+            ← Back
+          </button>
+        ) : (
+          <span />
+        )}
+        <ProgressDots step={step} />
+      </div>
 
       <form
-        className="mt-6 space-y-4"
+        className="mt-8"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!valid) return;
-          onSave({
-            limit: Number(limit),
-            spent: Number(spent),
-            goalName: goalName.trim(),
-            goalAmount: Number(goalAmount),
-            savingsRate: Number(rate),
-          });
+          next();
         }}
       >
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Monthly limit" type="number" inputMode="decimal" min="0" step="any" placeholder="1500" value={limit} onChange={(e) => setLimit(e.target.value)} />
-          <Field label="Spent so far" type="number" inputMode="decimal" min="0" step="any" placeholder="620" value={spent} onChange={(e) => setSpent(e.target.value)} />
+        <div key={step} className={dir === 1 ? "slide-in-right" : "slide-in-left"}>
+          {step === 0 && (
+            <>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">What&apos;s your monthly spending limit?</h2>
+              <div className="mt-6">
+                <MoneyInput {...common} placeholder="1,500" aria-label="Monthly spending limit" value={values.limit} onValue={set("limit")} />
+              </div>
+              <p className="mt-3 text-xs text-muted">Stored only on this device.</p>
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">How much have you spent so far this month?</h2>
+              <div className="mt-6">
+                <MoneyInput {...common} placeholder="0" aria-label="Spent so far this month" value={values.spent} onValue={set("spent")} />
+              </div>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">What are you saving for?</h2>
+              <div className="mt-6">
+                <BigTextInput
+                  {...common}
+                  placeholder="Japan trip"
+                  aria-label="Savings goal name"
+                  value={values.goalName}
+                  maxLength={40}
+                  onChange={(e) => set("goalName")(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !(Number(values.goalAmount) > 0)) {
+                      e.preventDefault();
+                      costRef.current?.focus();
+                    }
+                  }}
+                />
+              </div>
+              <h3 className="mt-6 text-xl font-semibold tracking-tight">How much does it cost?</h3>
+              <div className="mt-3">
+                <MoneyInput ref={costRef} readOnly={!!demo} placeholder="3,000" aria-label="Goal cost" value={values.goalAmount} onValue={set("goalAmount")} />
+              </div>
+            </>
+          )}
+          {step === 3 && (
+            <>
+              <h2 className="text-[28px] font-semibold leading-tight tracking-tight">How much do you save each month?</h2>
+              <div className="mt-6">
+                <MoneyInput {...common} placeholder="300" aria-label="Monthly savings" value={values.rate} onValue={set("rate")} />
+              </div>
+            </>
+          )}
         </div>
-        <div className="rounded-2xl bg-forest-light/60 p-4 space-y-3">
-          <p className="text-sm font-semibold text-forest">Savings goal</p>
-          <Field label="Goal name" placeholder="Japan trip" value={goalName} onChange={(e) => setGoalName(e.target.value)} />
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Target" type="number" inputMode="decimal" min="0" step="any" placeholder="3000" value={goalAmount} onChange={(e) => setGoalAmount(e.target.value)} />
-            <Field label="Saving / month" type="number" inputMode="decimal" min="0" step="any" placeholder="300" value={rate} onChange={(e) => setRate(e.target.value)} />
-          </div>
-        </div>
-        <PrimaryButton type="submit" disabled={!valid}>
-          Save setup
+
+        <PrimaryButton type="submit" disabled={!valid} className="mt-8">
+          {isLast ? "Start pausing" : "Next"}
         </PrimaryButton>
       </form>
+
+      {step === 0 && !demo && (onTryDemo || onWatchDemo) && (
+        <div className="mt-5 flex items-center justify-center gap-5 text-sm font-medium">
+          {onTryDemo && (
+            <button type="button" onClick={onTryDemo} className="text-forest underline-offset-4 hover:underline">
+              Try a demo
+            </button>
+          )}
+          {onWatchDemo && (
+            <button type="button" onClick={onWatchDemo} className="text-forest underline-offset-4 hover:underline">
+              ▶ See how it works
+            </button>
+          )}
+        </div>
+      )}
     </Card>
   );
 }
 
-function PauseCard({ setup, onPause, onEditSetup }: { setup: Setup; onPause: (item: Item) => void; onEditSetup: () => void }) {
-  const [name, setName] = useState("");
+type PauseDemo = { name: string; price: string };
+
+function PauseCard({
+  setup,
+  onPause,
+  onEditSetup,
+  demo,
+}: {
+  setup: Setup;
+  onPause: (item: Item) => void;
+  onEditSetup: () => void;
+  demo?: PauseDemo;
+}) {
+  const [ownName, setName] = useState("");
   const [link, setLink] = useState("");
-  const [price, setPrice] = useState("");
+  const [ownPrice, setPrice] = useState("");
+  const name = demo?.name ?? ownName;
+  const price = demo?.price ?? ownPrice;
   const remaining = Math.max(setup.limit - setup.spent, 0);
   const derivedName = name.trim() || nameFromLink(link.trim());
   const valid = derivedName && Number(price) > 0;
@@ -224,13 +424,13 @@ function PauseCard({ setup, onPause, onEditSetup }: { setup: Setup; onPause: (it
         className="mt-6 space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (!valid) return;
+          if (!valid || demo) return;
           onPause({ name: derivedName, price: Number(price), link: link.trim() });
         }}
       >
-        <Field label="Item name" placeholder="Noise-cancelling headphones" value={name} onChange={(e) => setName(e.target.value)} />
-        <Field label="Product link" hint="(optional)" type="url" placeholder="https://…" value={link} onChange={(e) => setLink(e.target.value)} />
-        <Field label="Price" type="number" inputMode="decimal" min="0" step="any" placeholder="249" value={price} onChange={(e) => setPrice(e.target.value)} />
+        <Field label="Item name" placeholder="Noise-cancelling headphones" readOnly={!!demo} value={name} onChange={(e) => setName(e.target.value)} />
+        <Field label="Product link" hint="(optional)" type="url" placeholder="https://…" readOnly={!!demo} value={demo ? "" : link} onChange={(e) => setLink(e.target.value)} />
+        <Field label="Price" type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoComplete="off" placeholder="249" readOnly={!!demo} value={price} onChange={(e) => setPrice(cleanMoney(e.target.value))} />
         <PrimaryButton type="submit" disabled={!valid}>
           Pause &amp; think
         </PrimaryButton>
@@ -248,6 +448,7 @@ function ResultCard({
   onSave,
   onBuy,
   onBack,
+  highlight,
 }: {
   setup: Setup;
   item: Item;
@@ -257,10 +458,19 @@ function ResultCard({
   onSave: () => void;
   onBuy: () => void;
   onBack: () => void;
+  highlight?: "alert" | "save";
 }) {
   const [confirm, setConfirm] = useState("");
   const unlocked = confirm.trim() === CONFIRM_PHRASE;
   const fromSavings = analysis.pod === "Savings";
+  const alertRef = useRef<HTMLDivElement>(null);
+  const saveRef = useRef<HTMLDivElement>(null);
+  const glow = "rounded-2xl ring-4 ring-amber-300 ring-offset-4 ring-offset-white demo-glow";
+
+  useEffect(() => {
+    const el = highlight === "alert" ? alertRef.current : highlight === "save" ? saveRef.current : null;
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [highlight]);
 
   return (
     <Card>
@@ -292,11 +502,15 @@ function ResultCard({
 
       <div className="mt-6">
         <ProgressBar percent={analysis.percentAfter} />
-        {analysis.percentAfter >= 100 ? (
-          <p className="mt-3 text-sm font-medium text-red-600">🚫 This goes over your limit</p>
-        ) : analysis.percentAfter >= 80 ? (
-          <p className="mt-3 text-sm font-medium text-amber-600">⚠️ This puts you past your 80% alert</p>
-        ) : null}
+        {analysis.percentAfter >= 80 && (
+          <div ref={alertRef} className={`mt-3 transition-all ${highlight === "alert" ? `${glow} bg-amber-50 px-3 py-2` : ""}`}>
+            {analysis.percentAfter >= 100 ? (
+              <p className="text-sm font-medium text-red-600">🚫 This goes over your limit</p>
+            ) : (
+              <p className="text-sm font-medium text-amber-600">⚠️ This puts you past your 80% alert</p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="mt-6 rounded-2xl bg-cream/70 p-5">
@@ -331,7 +545,9 @@ function ResultCard({
       </div>
 
       <div className="mt-8 space-y-4">
-        <PrimaryButton onClick={onSave}>Save it instead</PrimaryButton>
+        <div ref={saveRef} className={highlight === "save" ? glow : ""}>
+          <PrimaryButton onClick={onSave}>Save it instead</PrimaryButton>
+        </div>
 
         <div className="rounded-2xl border border-cream-dark p-4">
           <label className="block text-sm text-muted">
@@ -408,9 +624,129 @@ function BoughtCard({ item, setup, onNext }: { item: Item; setup: Setup; onNext:
   );
 }
 
+/* ---------- Demo ---------- */
+
+const DEMO_SETUP: Setup = { limit: 1000, spent: 760, goalName: "Birthday", goalAmount: 500, savingsRate: 50 };
+const DEMO_ITEM: Item = { name: "AirPods", price: 120, link: "" };
+const DEMO_COACH = "Give the AirPods a 24-hour pause. If you still want them tomorrow, they'll still be there.";
+
+type DemoState = {
+  screen: "setup" | "pause" | "result";
+  step: number;
+  values: SetupValues;
+  itemName: string;
+  itemPrice: string;
+  highlight?: "alert" | "save";
+  caption: string;
+};
+
+const DEMO_START: DemoState = {
+  screen: "setup",
+  step: 0,
+  values: EMPTY_SETUP,
+  itemName: "",
+  itemPrice: "",
+  caption: "Tell Pause your monthly spending limit",
+};
+
+/** Builds the scripted timeline: [time in ms, state update]. */
+function buildDemoScript(): { events: [number, (s: DemoState) => DemoState][]; total: number } {
+  const events: [number, (s: DemoState) => DemoState][] = [];
+  let t = 500;
+  const at = (dt: number, fn: (s: DemoState) => DemoState) => {
+    t += dt;
+    events.push([t, fn]);
+  };
+  const typeSetup = (field: keyof SetupValues, text: string) => {
+    for (let i = 1; i <= text.length; i++) at(90, (s) => ({ ...s, values: { ...s.values, [field]: text.slice(0, i) } }));
+  };
+  const typeItem = (field: "itemName" | "itemPrice", text: string) => {
+    for (let i = 1; i <= text.length; i++) at(90, (s) => ({ ...s, [field]: text.slice(0, i) }));
+  };
+
+  typeSetup("limit", "1000");
+  at(650, (s) => ({ ...s, step: 1, caption: "…and what you've spent so far" }));
+  typeSetup("spent", "760");
+  at(650, (s) => ({ ...s, step: 2, caption: "Pick something to save for" }));
+  typeSetup("goalName", "Birthday");
+  at(200, (s) => s);
+  typeSetup("goalAmount", "500");
+  at(650, (s) => ({ ...s, step: 3, caption: "…and how much you save each month" }));
+  typeSetup("rate", "50");
+  at(750, (s) => ({ ...s, screen: "pause", caption: "Tempted? Pause first." }));
+  typeItem("itemName", "AirPods");
+  at(150, (s) => s);
+  typeItem("itemPrice", "120");
+  at(750, (s) => ({ ...s, screen: "result", caption: "See where it comes from, and what it really costs" }));
+  at(2600, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this pushes you past your 80% alert" }));
+  at(2800, (s) => ({ ...s, highlight: "save", caption: "Tap “Save it instead” and watch your savings grow" }));
+  t += 3000;
+  return { events, total: t };
+}
+
+function DemoWalkthrough({ onExit }: { onExit: () => void }) {
+  const [state, setState] = useState<DemoState>(DEMO_START);
+  const [{ events, total }] = useState(buildDemoScript);
+
+  useEffect(() => {
+    const timers = events.map(([ms, fn]) => setTimeout(() => setState(fn), ms));
+    timers.push(setTimeout(onExit, total));
+    return () => timers.forEach(clearTimeout);
+  }, [events, total, onExit]);
+
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }, [state.screen]);
+
+  const noop = () => {};
+
+  return (
+    <>
+      <div className="pointer-events-none select-none" aria-hidden>
+        {state.screen === "setup" && (
+          <SetupFlow initial={null} onDone={noop} demo={{ step: state.step, values: state.values }} />
+        )}
+        {state.screen === "pause" && (
+          <PauseCard setup={DEMO_SETUP} onPause={noop} onEditSetup={noop} demo={{ name: state.itemName, price: state.itemPrice }} />
+        )}
+        {state.screen === "result" && (
+          <ResultCard
+            setup={DEMO_SETUP}
+            item={DEMO_ITEM}
+            analysis={analyze(DEMO_SETUP, DEMO_ITEM.price)}
+            coach={DEMO_COACH}
+            coachLoading={false}
+            onSave={noop}
+            onBuy={noop}
+            onBack={noop}
+            highlight={state.highlight}
+          />
+        )}
+      </div>
+
+      <div className="fixed inset-x-0 bottom-0 z-50 px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div className="mx-auto max-w-md overflow-hidden rounded-2xl bg-ink/90 text-white shadow-2xl backdrop-blur">
+          <div className="h-1 bg-white/15">
+            <div className="demo-progress h-full bg-amber-300" style={{ animationDuration: `${total}ms` }} />
+          </div>
+          <div className="flex items-center gap-3 px-4 py-3">
+            <span className="rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider">Demo</span>
+            <p key={state.caption} className="caption-in flex-1 text-sm leading-snug" aria-live="polite">
+              {state.caption}
+            </p>
+            <button onClick={onExit} className="shrink-0 rounded-full bg-white px-3.5 py-1.5 text-sm font-semibold text-ink hover:bg-cream">
+              Skip
+            </button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
 /* ---------- App ---------- */
 
-type View = "setup" | "pause" | "result" | "saved" | "bought";
+type View = "setup" | "pause" | "result" | "saved" | "bought" | "demo";
 
 export default function PauseApp() {
   const [setup, setSetup] = useState<Setup | null>(() => loadSetup());
@@ -453,6 +789,11 @@ export default function PauseApp() {
     }
   };
 
+  const exitDemo = useCallback(() => {
+    setView("setup");
+    window.scrollTo({ top: 0 });
+  }, []);
+
   const handleSave = () => {
     if (!item) return;
     const total = savedTotal + item.price;
@@ -492,14 +833,21 @@ export default function PauseApp() {
 
       <main className="flex-1">
         {view === "setup" && (
-          <SetupCard
+          <SetupFlow
             initial={setup}
-            onSave={(s) => {
+            onDone={(s) => {
               persistSetup(s);
               setView("pause");
             }}
+            onCancel={setup ? () => setView("pause") : undefined}
+            onTryDemo={() => {
+              persistSetup(DEMO_SETUP);
+              setView("pause");
+            }}
+            onWatchDemo={() => setView("demo")}
           />
         )}
+        {view === "demo" && <DemoWalkthrough onExit={exitDemo} />}
         {view === "pause" && setup && <PauseCard setup={setup} onPause={handlePause} onEditSetup={() => setView("setup")} />}
         {view === "result" && setup && item && (
           <ResultCard
