@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Wyroe Pause
 
-## Getting Started
+**A calm, single-page app that stops impulse buys.**
 
-First, run the development server:
+Before you check out, you pause. Wyroe Pause shows you what a purchase really costs:
+
+- **Which Pod it comes from.** Your *Spending* pod, or your *Savings* pod if it costs more than what's left this month.
+- **How much of your monthly limit you'll have used**, with a progress bar that turns amber at 80% and red at 100%.
+- **How many days of savings it costs**, e.g. "This costs 12 days of your Japan trip savings".
+- **An AI coach line** that suggests one cheaper alternative or a 24-hour wait.
+
+Then you choose:
+
+- **Save it instead.** A small celebration, and the price is added to your running *Money saved with Pause* total.
+- **Buy anyway.** This stays locked until you type `I still want this` exactly. The price is then added to this month's spending.
+
+Everything is stored in your browser's `localStorage`. There is no database and no account.
+
+## Tech
+
+- Next.js (App Router) + Tailwind CSS, deployable to Vercel
+- AI coach: a Fireworks AI model, called **only** from the server-side route `app/api/coach/route.ts`
+- If the AI call fails (or no key is set), the app falls back to a friendly built-in message
+
+## Run it locally
 
 ```bash
+npm install
+cp .env.example .env.local   # then paste your Fireworks API key
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Environment variables
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Name                | Required | Description                                                                 |
+| ------------------- | -------- | --------------------------------------------------------------------------- |
+| `FIREWORKS_API_KEY` | No\*     | Your Fireworks AI API key. Server-only; never exposed to the browser.       |
+| `FIREWORKS_MODEL`   | No       | Model ID to use. Defaults to `accounts/fireworks/models/llama-v3p1-8b-instruct`. |
 
-## Learn More
+\* Without a key, the coach uses built-in fallback messages.
 
-To learn more about Next.js, take a look at the following resources:
+`.env*` files are git-ignored (except `.env.example`). **Never commit your key.**
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Deploy to Vercel
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. Push the repo to GitHub and import it in Vercel.
+2. Add `FIREWORKS_API_KEY` (and optionally `FIREWORKS_MODEL`) under **Project → Settings → Environment Variables**.
+3. Deploy.
 
-## Deploy on Vercel
+## Built with Fireworks Nexus during the Ultra-fast Buildathon (Dec 14–20, 2026)
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+Wyroe Pause was built with **Fireworks Nexus** during the **Ultra-fast Buildathon (Dec 14–20, 2026)**. The AI coach runs on Fireworks AI inference, so the "pause and reflect" nudge comes back fast enough to feel instant at the moment of temptation.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+---
+
+Part of Wyroe · Join the beta at [wyroe.com](https://wyroe.com)
