@@ -533,14 +533,122 @@ function WelcomeCard({ onStart, onTryDemo, onWatchDemo }: { onStart: () => void;
 
 type PauseDemo = { name: string; price: string };
 
+type ProductLookup = {
+  name: string | null;
+  price: number | null;
+  currency: string | null;
+  blocked: boolean;
+  message: string | null;
+};
+
+type LinkStatus =
+  | { state: "idle" }
+  | { state: "loading" }
+  | { state: "found"; hasName: boolean; hasPrice: boolean; currency: string | null; message: string | null }
+  | { state: "blocked"; message: string }
+  | { state: "error"; message: string };
+
+/** Form values plus what the link last filled in, so a later lookup never overwrites the user's own typing. */
+type PauseForm = { name: string; price: string; autoName: string | null; autoPrice: string | null };
+
+function isReadableLink(v: string): boolean {
+  try {
+    const u = new URL(v.trim());
+    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".");
+  } catch {
+    return false;
+  }
+}
+
+function Spinner() {
+  return <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-forest/25 border-t-forest" aria-hidden />;
+}
+
 function PauseCard({ onPause, onBack, demo }: { onPause: (item: Item) => void; onBack: () => void; demo?: PauseDemo }) {
-  const [ownName, setName] = useState("");
+  const [form, setForm] = useState<PauseForm>({ name: "", price: "", autoName: null, autoPrice: null });
   const [link, setLink] = useState("");
-  const [ownPrice, setPrice] = useState("");
-  const name = demo?.name ?? ownName;
-  const price = demo?.price ?? ownPrice;
-  const derivedName = name.trim() || nameFromLink(link.trim());
-  const valid = derivedName && Number(price) > 0;
+  const [status, setStatus] = useState<LinkStatus>({ state: "idle" });
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inflight = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+      inflight.current?.abort();
+    },
+    [],
+  );
+
+  const name = demo?.name ?? form.name;
+  const price = demo?.price ?? form.price;
+  const valid = name.trim().length > 0 && Number(price) > 0;
+  const nameIsAuto = !demo && form.autoName !== null && form.name === form.autoName;
+  const priceIsAuto = !demo && form.autoPrice !== null && form.price === form.autoPrice;
+
+  const fill = (found: { name?: string | null; price?: number | null }) =>
+    setForm((f) => {
+      const next = { ...f };
+      // Only replace a field that's empty or still holds what the link filled in last time.
+      if (found.name && (f.name.trim() === "" || f.name === f.autoName)) {
+        next.name = found.name;
+        next.autoName = found.name;
+      }
+      const priceStr = found.price != null ? String(found.price) : null;
+      if (priceStr && (f.price === "" || f.price === f.autoPrice)) {
+        next.price = priceStr;
+        next.autoPrice = priceStr;
+      }
+      return next;
+    });
+
+  const readLink = async (url: string) => {
+    inflight.current?.abort();
+    const ac = new AbortController();
+    inflight.current = ac;
+    setStatus({ state: "loading" });
+    try {
+      const res = await fetch("/api/product", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+        signal: ac.signal,
+      });
+      const data = (await res.json()) as ProductLookup & { error?: string };
+      if (ac.signal.aborted) return;
+      if (!res.ok) {
+        setStatus({ state: "error", message: data.message ?? "Couldn't read this link. Please type the name and price." });
+        return;
+      }
+      fill(data);
+      if (data.blocked) {
+        setStatus({ state: "blocked", message: data.message ?? "This store blocks automatic reading. Please type the price." });
+      } else if (data.price != null || data.name) {
+        setStatus({ state: "found", hasName: !!data.name, hasPrice: data.price != null, currency: data.currency, message: data.message });
+      } else {
+        setStatus({ state: "error", message: data.message ?? "Couldn't read this link. Please type the name and price." });
+      }
+    } catch {
+      if (ac.signal.aborted) return;
+      fill({ name: nameFromLink(url) });
+      setStatus({ state: "error", message: "Couldn't read this link. Please type the name and price." });
+    } finally {
+      if (inflight.current === ac) inflight.current = null;
+    }
+  };
+
+  const onLinkChange = (value: string) => {
+    setLink(value);
+    if (timer.current) clearTimeout(timer.current);
+    inflight.current?.abort();
+    if (!isReadableLink(value)) {
+      setStatus({ state: "idle" });
+      return;
+    }
+    const url = value.trim();
+    timer.current = setTimeout(() => readLink(url), 350);
+  };
+
+  const foundTag = <span className="ml-1.5 rounded-full bg-forest-light px-2 py-0.5 text-[11px] font-semibold text-forest">Found from link ✓</span>;
 
   return (
     <Card className="fade-up">
@@ -553,12 +661,67 @@ function PauseCard({ onPause, onBack, demo }: { onPause: (item: Item) => void; o
         onSubmit={(e) => {
           e.preventDefault();
           if (!valid || demo) return;
-          onPause({ name: derivedName, price: Number(price), link: link.trim() });
+          onPause({ name: name.trim(), price: Number(price), link: link.trim() });
         }}
       >
-        <Field label="Item name" placeholder="Noise-cancelling headphones" autoFocus={!demo} readOnly={!!demo} value={name} onChange={(e) => setName(e.target.value)} />
-        <Field label="Product link" hint="(optional)" type="url" placeholder="https://…" readOnly={!!demo} value={demo ? "" : link} onChange={(e) => setLink(e.target.value)} />
-        <Field label="Price" type="text" inputMode="decimal" pattern="[0-9]*[.]?[0-9]*" autoComplete="off" placeholder="120" readOnly={!!demo} value={price} onChange={(e) => setPrice(cleanMoney(e.target.value))} />
+        <div>
+          <Field
+            label="Item name"
+            placeholder="Noise-cancelling headphones"
+            autoFocus={!demo}
+            readOnly={!!demo}
+            value={name}
+            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+          />
+          {nameIsAuto && <p className="mt-1">{foundTag}</p>}
+        </div>
+
+        <div>
+          <Field
+            label="Product link"
+            hint="(optional)"
+            type="url"
+            inputMode="url"
+            placeholder="Paste a link to fill in name and price"
+            readOnly={!!demo}
+            value={demo ? "" : link}
+            onChange={(e) => onLinkChange(e.target.value)}
+          />
+          <div className="mt-1.5 min-h-5 text-sm" aria-live="polite">
+            {status.state === "loading" && (
+              <span className="flex items-center gap-2 text-muted">
+                <Spinner /> Reading the product…
+              </span>
+            )}
+            {/* When both were found, the small tags on the fields say so. This line covers the partial cases. */}
+            {status.state === "found" && !status.hasPrice && (
+              <span className="text-amber-700">{status.message ?? "Couldn't find the price on this page. Please type it."}</span>
+            )}
+            {status.state === "found" && status.hasPrice && status.currency && status.currency !== "USD" && (
+              <span className="text-muted">Price shown in {status.currency}</span>
+            )}
+            {(status.state === "blocked" || status.state === "error") && <span className="text-amber-700">{status.message}</span>}
+          </div>
+        </div>
+
+        <div>
+          <Field
+            label="Price"
+            type="text"
+            inputMode="decimal"
+            pattern="[0-9]*[.]?[0-9]*"
+            autoComplete="off"
+            placeholder="120"
+            readOnly={!!demo}
+            value={price}
+            onChange={(e) => {
+              const v = cleanMoney(e.target.value);
+              setForm((f) => ({ ...f, price: v }));
+            }}
+          />
+          {priceIsAuto && <p className="mt-1">{foundTag}</p>}
+        </div>
+
         <PrimaryButton type="submit" disabled={!valid}>
           Pause &amp; think
         </PrimaryButton>

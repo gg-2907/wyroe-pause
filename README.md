@@ -32,7 +32,7 @@ After setup (and on every return visit) you land on **Home**:
 
 ### Pause before you buy
 
-Tap **⏸ Pause before you buy**, then enter an item and its price (or paste a link). Wyroe Pause shows what it really costs your Pod:
+Tap **⏸ Pause before you buy**, then enter an item and its price, or **paste a product link** to fill them in (see below). Wyroe Pause shows what it really costs your Pod:
 
 - **% of what's left in your Pod**: price ÷ (target − saved)
 - **"You'd need to save $Y/week instead of $X"**: (target − saved + price) ÷ weeks left
@@ -46,6 +46,19 @@ Then you choose:
 - **Buy anyway.** This stays locked until you type `I still want this` exactly. Either choice is recorded in your recent pauses.
 
 Everything is stored in your browser's `localStorage`. There is no database and no account.
+
+### Paste a link: auto-fill name and price
+
+Pasting a product link calls the server route `app/api/product/route.ts`, which reads the page and tries, in order:
+
+1. **JSON-LD** Product schema (`name`, `offers.price`, `priceCurrency`)
+2. **Open Graph / meta tags** (`og:title`, `product:price:amount`, `og:price:amount`), microdata, then the page `<title>`
+3. **A fast Fireworks model**, given the page title and visible text (~6,000 characters), if the name or price is still missing (needs `FIREWORKS_API_KEY`)
+4. **The URL slug** for the name, leaving the price for you to type
+
+Both fields stay editable and get a small "Found from link ✓" tag. If a store refuses automated reads, the app says *"This store blocks automatic reading. Please type the price."* It doesn't try to get around a store's bot protection.
+
+Safety (`lib/safe-fetch.ts`): only http/https on standard ports. localhost and private, loopback, link-local and metadata addresses are blocked, checked at connect time so DNS tricks don't work. Every redirect is re-checked. 8-second timeout, 2 MB cap. HTML is read as text only: page scripts are never run.
 
 ## Tech
 
@@ -69,8 +82,9 @@ Open http://localhost:3000.
 | ------------------- | -------- | --------------------------------------------------------------------------- |
 | `FIREWORKS_API_KEY` | No\*     | Your Fireworks AI API key. Server-only; never exposed to the browser.       |
 | `FIREWORKS_MODEL`   | No       | Model ID to use. Defaults to `accounts/fireworks/models/llama-v3p1-8b-instruct`. |
+| `FIREWORKS_EXTRACT_MODEL` | No | Model for reading product pages. Defaults to `FIREWORKS_MODEL`. |
 
-\* Without a key, the coach falls back to: *"Sales come back. Your [goal] doesn't. Wait 24 hours?"*
+\* Without a key, link reading skips the AI step, and the coach falls back to: *"Sales come back. Your [goal] doesn't. Wait 24 hours?"*
 
 `.env*` files are git-ignored (except `.env.example`). **Never commit your key.**
 
