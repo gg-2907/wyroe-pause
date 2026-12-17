@@ -1,14 +1,13 @@
-// Server-only: the Fireworks key is read from the environment here and never
-// sent to the browser.
+// Model B (fast text): write one short, goal-aware nudge using the cart items and the Pod goal.
+// Server-only. Falls back to a friendly built-in line if the key is missing or the call fails.
 
 import { fallbackCoachLine } from "@/lib/goal";
-
-const FIREWORKS_URL = "https://api.fireworks.ai/inference/v1/chat/completions";
-const DEFAULT_MODEL = "accounts/fireworks/models/llama-v3p1-8b-instruct";
+import { TEXT_MODEL, chat, fireworksKey } from "@/lib/fireworks";
 
 type CoachRequest = {
   itemName?: string;
   price?: number;
+  items?: { name?: unknown; price?: unknown }[];
   goalName?: string;
   target?: number;
   saved?: number;
@@ -20,24 +19,27 @@ type CoachRequest = {
 };
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const money = (n: number) => `$${n.toFixed(2).replace(/\.00$/, "")}`;
 
 export async function POST(request: Request) {
   let body: CoachRequest = {};
   try {
     body = await request.json();
   } catch {
-    // ignore, fall through to defaults
+    // fall through to defaults
   }
 
-  const itemName = String(body.itemName ?? "this item").slice(0, 120);
+  const itemName = String(body.itemName ?? "this item").slice(0, 160);
   const goalName = String(body.goalName ?? "goal").slice(0, 60) || "goal";
   const price = num(body.price) ?? 0;
   const fallback = fallbackCoachLine(goalName);
 
-  const apiKey = process.env.FIREWORKS_API_KEY;
-  if (!apiKey) {
-    return Response.json({ line: fallback, source: "fallback" });
-  }
+  if (!fireworksKey()) return Response.json({ line: fallback, source: "fallback" });
+
+  const items = (Array.isArray(body.items) ? body.items : [])
+    .slice(0, 10)
+    .map((i) => ({ name: String(i?.name ?? "").slice(0, 80), price: num(i?.price) }))
+    .filter((i) => i.name && i.price !== null) as { name: string; price: number }[];
 
   const target = num(body.target);
   const saved = num(body.saved);
@@ -48,51 +50,40 @@ export async function POST(request: Request) {
   const percentOfLeft = num(body.percentOfLeft);
 
   const facts = [
-    `They're saving for "${goalName}" in a savings pot they call their Pod.`,
-    target != null && saved != null ? `Target $${target}, saved $${saved} so far.` : "",
-    weeksLeft != null ? `About ${weeksLeft} weeks left.` : "",
-    `They're tempted to buy "${itemName}" for $${price.toFixed(2)}.`,
+    `Their savings goal (their "Pod") is "${goalName}".`,
+    target != null && saved != null ? `Target ${money(target)}, saved ${money(saved)} so far.` : "",
+    weeksLeft != null ? `About ${Math.round(weeksLeft)} weeks left.` : "",
+    items.length > 1
+      ? `Their cart: ${items.map((i) => `${i.name} (${money(i.price)})`).join(", ")}. Total ${money(price)}.`
+      : `They're tempted to buy "${itemName}" for ${money(price)}.`,
     percentOfLeft != null ? `That's ${Math.round(percentOfLeft)}% of what's left to save.` : "",
-    weeklyNow != null && weeklyAfter != null ? `It would raise their weekly saving from $${weeklyNow} to $${weeklyAfter}.` : "",
+    weeklyNow != null && weeklyAfter != null ? `Buying it raises their weekly saving from ${money(weeklyNow)} to ${money(weeklyAfter)}.` : "",
     slipWeeks != null ? `Or the goal slips ${slipWeeks} week${slipWeeks === 1 ? "" : "s"}.` : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   const instruction =
-    "Reply with ONE short, warm, non-judgmental sentence (max 25 words) that names their goal and nudges them to wait 24 hours or pick a cheaper alternative. No preamble, no quotes, no emojis.";
+    items.length > 1
+      ? "Reply with ONE short, warm, non-judgmental sentence (max 28 words) that names their goal and suggests either dropping a specific item from the cart, a cheaper alternative, or waiting 24 hours. No preamble, no quotes, no emojis."
+      : "Reply with ONE short, warm, non-judgmental sentence (max 25 words) that names their goal and suggests a cheaper alternative or waiting 24 hours. No preamble, no quotes, no emojis.";
 
   try {
-    const res = await fetch(FIREWORKS_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: process.env.FIREWORKS_MODEL || DEFAULT_MODEL,
-        messages: [
-          {
-            role: "system",
-            content:
-              "You are Pause, a calm, kind money coach. You help people protect a savings goal they care about from impulse buys.",
-          },
-          { role: "user", content: `${facts} ${instruction}` },
-        ],
-        max_tokens: 80,
-        temperature: 0.7,
-      }),
-      signal: AbortSignal.timeout(8000),
+    const line = await chat({
+      model: TEXT_MODEL,
+      maxTokens: 400,
+      temperature: 0.7,
+      timeoutMs: 10_000,
+      messages: [
+        { role: "system", content: "You are Pause, a calm, kind money coach. You help people protect a savings goal they care about from impulse buys." },
+        { role: "user", content: `${facts} ${instruction}` },
+      ],
     });
-
-    if (!res.ok) throw new Error(`Fireworks responded ${res.status}`);
-    const data = await res.json();
-    const line: string | undefined = data?.choices?.[0]?.message?.content?.trim();
-    if (!line) throw new Error("Empty response");
-
-    return Response.json({ line: line.replace(/^["']|["']$/g, ""), source: "ai" });
+    const clean = line.split("\n").find((l) => l.trim())?.trim().replace(/^["']|["']$/g, "");
+    if (!clean) throw new Error("Empty line");
+    return Response.json({ line: clean, source: "ai", model: TEXT_MODEL });
   } catch (err) {
-    console.error("[coach] Fireworks call failed:", (err as Error).message);
+    console.error("[coach] Fireworks call failed:", (err as Error).message.slice(0, 200));
     return Response.json({ line: fallback, source: "fallback" });
   }
 }

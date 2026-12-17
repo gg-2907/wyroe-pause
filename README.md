@@ -32,7 +32,7 @@ After setup (and on every return visit) you land on **Home**:
 
 ### Pause before you buy
 
-Tap **⏸ Pause before you buy**, then enter an item and its price, or **paste a product link** to fill them in (see below). Wyroe Pause shows what it really costs your Pod:
+Tap **⏸ Pause before you buy**, then **snap your cart** (see below) or type an item and its price. Wyroe Pause shows what it really costs your Pod:
 
 - **% of what's left in your Pod**: price ÷ (target − saved)
 - **"You'd need to save $Y/week instead of $X"**: (target − saved + price) ÷ weeks left
@@ -47,23 +47,23 @@ Then you choose:
 
 Everything is stored in your browser's `localStorage`. There is no database and no account.
 
-### Paste a link: auto-fill name and price
+### Snap your cart
 
-Pasting a product link calls the server route `app/api/product/route.ts`, which reads the page and tries, in order:
+At the top of the Pause screen, **📸 Snap your cart** takes a screenshot of your cart or checkout: tap to upload, drag and drop, paste (⌘V), or take a photo on your phone. **Try with a sample cart** uses `public/sample-cart.png`, a fictional "Nova Shop" cart.
 
-1. **JSON-LD** Product schema (`name`, `offers.price`, `priceCurrency`)
-2. **Open Graph / meta tags** (`og:title`, `product:price:amount`, `og:price:amount`), microdata, then the page `<title>`
-3. **A fast Fireworks model**, given the page title and visible text (~6,000 characters), if the name or price is still missing (needs `FIREWORKS_API_KEY`)
-4. **The URL slug** for the name, leaving the price for you to type
+- The browser shrinks the picture to at most 1600px and re-encodes it as JPEG (max 5 MB) before upload.
+- **Model A (vision)** reads it in `app/api/snap/route.ts` and returns `{items: [{name, price}], total, currency}`. The JSON is validated; if it's wrong the model is asked once more, then you're asked to type it in.
+- You see **"Found in your cart ✓"** with every item ticked, a total that updates as you untick, and **"Read by AI in X.Xs"** (the real model time).
+- Confirming takes the ticked items to the result screen, e.g. *"Nova Wireless Earbuds + Silicone Earbud Case · $145"*.
+- **Model B (text)** writes the coach's nudge using those cart items and your Pod goal.
+- The picture is never stored: it's processed in memory and discarded.
 
-Both fields stay editable and get a small "Found from link ✓" tag. If a store refuses automated reads, the app says *"This store blocks automatic reading. Please type the price."* It doesn't try to get around a store's bot protection.
-
-Safety (`lib/safe-fetch.ts`): only http/https on standard ports. localhost and private, loopback, link-local and metadata addresses are blocked, checked at connect time so DNS tricks don't work. Every redirect is re-checked. 8-second timeout, 2 MB cap. HTML is read as text only: page scripts are never run.
+Not a screenshot person? **Or type it in**: Item name + Price still work as before.
 
 ## Tech
 
 - Next.js (App Router) + Tailwind CSS, deployable to Vercel
-- AI coach: a Fireworks AI model, called **only** from the server-side route `app/api/coach/route.ts`
+- Two Fireworks models, called **only** from server-side routes: a vision model reads cart screenshots (`app/api/snap`), a fast text model writes the coach's nudge (`app/api/coach`)
 - If the AI call fails (or no key is set), the app falls back to a friendly built-in message
 
 ## Run it locally
@@ -81,10 +81,10 @@ Open http://localhost:3000.
 | Name                | Required | Description                                                                 |
 | ------------------- | -------- | --------------------------------------------------------------------------- |
 | `FIREWORKS_API_KEY` | No\*     | Your Fireworks AI API key. Server-only; never exposed to the browser.       |
-| `FIREWORKS_MODEL`   | No       | Model ID to use. Defaults to `accounts/fireworks/models/llama-v3p1-8b-instruct`. |
-| `FIREWORKS_EXTRACT_MODEL` | No | Model for reading product pages. Defaults to `FIREWORKS_MODEL`. |
+| `FIREWORKS_VISION_MODEL` | No | Model A, reads cart screenshots. Defaults to `accounts/fireworks/models/glm-5p3-flash`. |
+| `FIREWORKS_TEXT_MODEL` | No | Model B, writes the coach's nudge. Defaults to `accounts/fireworks/models/deepseek-v4p1-flash-1214`. |
 
-\* Without a key, link reading skips the AI step, and the coach falls back to: *"Sales come back. Your [goal] doesn't. Wait 24 hours?"*
+\* Without a key, Snap your cart asks you to type the item in, and the coach falls back to: *"Sales come back. Your [goal] doesn't. Wait 24 hours?"*
 
 `.env*` files are git-ignored (except `.env.example`). **Never commit your key.**
 

@@ -14,8 +14,10 @@ import {
   timeLeftLabel,
   weeksUntil,
 } from "@/lib/goal";
+import { type Cart, type CartItem, MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, cartLabel, sumPrices } from "@/lib/cart";
 
-type Item = { name: string; price: number; link: string };
+/** What's being paused: one typed item, or the ticked items from a snapped cart. */
+type Item = { name: string; price: number; items?: CartItem[] };
 
 type Decision = "saved" | "bought";
 type HistoryEntry = { id: string; name: string; price: number; date: string; decision: Decision };
@@ -68,17 +70,6 @@ function formatDate(iso: string): string {
   if (Number.isNaN(d.getTime())) return "";
   const sameYear = d.getFullYear() === new Date().getFullYear();
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) });
-}
-
-function nameFromLink(link: string): string {
-  try {
-    const url = new URL(link);
-    const slug = url.pathname.split("/").filter(Boolean).find((s) => /[a-z]-[a-z]/i.test(s));
-    if (slug) return slug.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 60);
-    return url.hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
 }
 
 function formatPercent(p: number): string {
@@ -529,126 +520,274 @@ function WelcomeCard({ onStart, onTryDemo, onWatchDemo }: { onStart: () => void;
   );
 }
 
-/* ---------- Pause ---------- */
+/* ---------- Pause: Snap your cart ---------- */
 
-type PauseDemo = { name: string; price: string };
+/** Originals above this are refused before decoding; everything is shrunk to ≤1600px JPEG (≤5 MB) before upload. */
+const MAX_ORIGINAL_BYTES = 25 * 1024 * 1024;
 
-type ProductLookup = {
-  name: string | null;
-  price: number | null;
-  currency: string | null;
-  blocked: boolean;
-  message: string | null;
-};
+type SnapResult = Cart & { ms: number | null };
+type SnapState =
+  | { phase: "idle" }
+  | { phase: "reading"; preview: string }
+  | { phase: "found"; cart: SnapResult; checked: boolean[] }
+  | { phase: "error"; message: string };
 
-type LinkStatus =
-  | { state: "idle" }
-  | { state: "loading" }
-  | { state: "found"; hasName: boolean; hasPrice: boolean; currency: string | null; message: string | null }
-  | { state: "blocked"; message: string }
-  | { state: "error"; message: string };
+class SnapError extends Error {}
 
-/** Form values plus what the link last filled in, so a later lookup never overwrites the user's own typing. */
-type PauseForm = { name: string; price: string; autoName: string | null; autoPrice: string | null };
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new SnapError("Couldn't read that image."));
+    r.readAsDataURL(blob);
+  });
+}
 
-function isReadableLink(v: string): boolean {
+/** Decode the picture, shrink it to ≤1600px, re-encode as JPEG ≤5 MB. Nothing is kept afterwards. */
+async function prepareImage(file: Blob): Promise<string> {
+  if (!file.type.startsWith("image/")) throw new SnapError("Please choose a picture: a screenshot or photo of your cart.");
+  if (file.size > MAX_ORIGINAL_BYTES) throw new SnapError("That picture is too big. Try a screenshot instead.");
+  const url = URL.createObjectURL(file);
+  const canvas = document.createElement("canvas");
   try {
-    const u = new URL(v.trim());
-    return (u.protocol === "https:" || u.protocol === "http:") && u.hostname.includes(".");
-  } catch {
-    return false;
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, MAX_IMAGE_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new SnapError("Couldn't open that picture.");
+    ctx.fillStyle = "#fff"; // transparent PNGs → white, not black
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    for (const quality of [0.85, 0.7, 0.55]) {
+      const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/jpeg", quality));
+      if (blob && blob.size <= MAX_UPLOAD_BYTES) return await blobToDataUrl(blob);
+    }
+    throw new SnapError("That picture is too big. Try a screenshot instead.");
+  } catch (e) {
+    if (e instanceof SnapError) throw e;
+    throw new SnapError("Couldn't open that picture. Try a PNG or JPEG screenshot.");
+  } finally {
+    URL.revokeObjectURL(url);
+    canvas.width = canvas.height = 0; // release the pixels
   }
 }
 
-function Spinner() {
-  return <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-forest/25 border-t-forest" aria-hidden />;
-}
+function SnapCart({ onConfirm, demo }: { onConfirm: (item: Item) => void; demo?: SnapState }) {
+  const [own, setOwn] = useState<SnapState>({ phase: "idle" });
+  const [dragging, setDragging] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const cameraRef = useRef<HTMLInputElement>(null);
+  const foundRef = useRef<HTMLDivElement>(null);
+  const runId = useRef(0);
+  const snap = demo ?? own;
 
-function PauseCard({ onPause, onBack, demo }: { onPause: (item: Item) => void; onBack: () => void; demo?: PauseDemo }) {
-  const [form, setForm] = useState<PauseForm>({ name: "", price: "", autoName: null, autoPrice: null });
-  const [link, setLink] = useState("");
-  const [status, setStatus] = useState<LinkStatus>({ state: "idle" });
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inflight = useRef<AbortController | null>(null);
-
-  useEffect(
-    () => () => {
-      if (timer.current) clearTimeout(timer.current);
-      inflight.current?.abort();
-    },
-    [],
-  );
-
-  const name = demo?.name ?? form.name;
-  const price = demo?.price ?? form.price;
-  const valid = name.trim().length > 0 && Number(price) > 0;
-  const nameIsAuto = !demo && form.autoName !== null && form.name === form.autoName;
-  const priceIsAuto = !demo && form.autoPrice !== null && form.price === form.autoPrice;
-
-  const fill = (found: { name?: string | null; price?: number | null }) =>
-    setForm((f) => {
-      const next = { ...f };
-      // Only replace a field that's empty or still holds what the link filled in last time.
-      if (found.name && (f.name.trim() === "" || f.name === f.autoName)) {
-        next.name = found.name;
-        next.autoName = found.name;
-      }
-      const priceStr = found.price != null ? String(found.price) : null;
-      if (priceStr && (f.price === "" || f.price === f.autoPrice)) {
-        next.price = priceStr;
-        next.autoPrice = priceStr;
-      }
-      return next;
-    });
-
-  const readLink = async (url: string) => {
-    inflight.current?.abort();
-    const ac = new AbortController();
-    inflight.current = ac;
-    setStatus({ state: "loading" });
+  const handleFile = useCallback(async (file: Blob) => {
+    const id = ++runId.current;
+    const preview = URL.createObjectURL(file);
+    setOwn({ phase: "reading", preview });
     try {
-      const res = await fetch("/api/product", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
-        signal: ac.signal,
-      });
-      const data = (await res.json()) as ProductLookup & { error?: string };
-      if (ac.signal.aborted) return;
+      const image = await prepareImage(file);
+      const res = await fetch("/api/snap", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image }) });
+      const data = await res.json().catch(() => ({}));
+      if (id !== runId.current) return;
       if (!res.ok) {
-        setStatus({ state: "error", message: data.message ?? "Couldn't read this link. Please type the name and price." });
+        setOwn({ phase: "error", message: data.message ?? "Couldn't read that cart. Please type it in." });
         return;
       }
-      fill(data);
-      if (data.blocked) {
-        setStatus({ state: "blocked", message: data.message ?? "This store blocks automatic reading. Please type the price." });
-      } else if (data.price != null || data.name) {
-        setStatus({ state: "found", hasName: !!data.name, hasPrice: data.price != null, currency: data.currency, message: data.message });
-      } else {
-        setStatus({ state: "error", message: data.message ?? "Couldn't read this link. Please type the name and price." });
-      }
-    } catch {
-      if (ac.signal.aborted) return;
-      fill({ name: nameFromLink(url) });
-      setStatus({ state: "error", message: "Couldn't read this link. Please type the name and price." });
+      const cart: SnapResult = { items: data.items, total: data.total ?? null, currency: data.currency ?? null, ms: data.ms ?? null };
+      setOwn({ phase: "found", cart, checked: cart.items.map(() => true) });
+    } catch (e) {
+      if (id !== runId.current) return;
+      setOwn({ phase: "error", message: e instanceof SnapError ? e.message : "Couldn't read that cart. Please type it in." });
     } finally {
-      if (inflight.current === ac) inflight.current = null;
+      URL.revokeObjectURL(preview);
+    }
+  }, []);
+
+  // Paste a screenshot anywhere on the Pause screen (Cmd/Ctrl+V).
+  useEffect(() => {
+    if (demo) return;
+    const onPaste = (e: ClipboardEvent) => {
+      const file = Array.from(e.clipboardData?.items ?? [])
+        .find((i) => i.kind === "file" && i.type.startsWith("image/"))
+        ?.getAsFile();
+      if (file) {
+        e.preventDefault();
+        handleFile(file);
+      }
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [demo, handleFile]);
+
+  useEffect(() => {
+    if (snap.phase === "found") foundRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [snap.phase]);
+
+  const pick = (input: HTMLInputElement | null) => {
+    const file = input?.files?.[0];
+    if (input) input.value = ""; // let the same file be picked again
+    if (file) handleFile(file);
+  };
+
+  const trySample = async () => {
+    try {
+      const blob = await (await fetch("/sample-cart.png")).blob();
+      handleFile(blob);
+    } catch {
+      setOwn({ phase: "error", message: "Couldn't load the sample cart." });
     }
   };
 
-  const onLinkChange = (value: string) => {
-    setLink(value);
-    if (timer.current) clearTimeout(timer.current);
-    inflight.current?.abort();
-    if (!isReadableLink(value)) {
-      setStatus({ state: "idle" });
-      return;
-    }
-    const url = value.trim();
-    timer.current = setTimeout(() => readLink(url), 350);
+  const reset = () => {
+    runId.current++;
+    setOwn({ phase: "idle" });
   };
 
-  const foundTag = <span className="ml-1.5 rounded-full bg-forest-light px-2 py-0.5 text-[11px] font-semibold text-forest">Found from link ✓</span>;
+  if (snap.phase === "found") {
+    const { cart, checked } = snap;
+    const selected = cart.items.filter((_, i) => checked[i]);
+    const selectedTotal = sumPrices(selected);
+    const allTotal = sumPrices(cart.items);
+    const toggle = (i: number) => {
+      if (demo) return;
+      setOwn((s) => (s.phase === "found" ? { ...s, checked: s.checked.map((c, j) => (j === i ? !c : c)) } : s));
+    };
+    return (
+      <div ref={foundRef} className="fade-up rounded-2xl border border-forest/20 bg-forest-light/40 p-4">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="font-semibold text-forest">Found in your cart ✓</p>
+          {cart.ms !== null && <p className="shrink-0 text-xs text-muted">Read by AI in {(cart.ms / 1000).toFixed(1)}s</p>}
+        </div>
+        <ul className="mt-3 space-y-1">
+          {cart.items.map((it, i) => (
+            <li key={i}>
+              <label className="flex cursor-pointer items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-white/70">
+                <input
+                  type="checkbox"
+                  checked={checked[i]}
+                  onChange={() => toggle(i)}
+                  className="h-5 w-5 shrink-0 accent-[#1f4d3a]"
+                  aria-label={`Include ${it.name}`}
+                />
+                <span className={`min-w-0 flex-1 text-[15px] text-pretty ${checked[i] ? "text-ink" : "text-muted line-through"}`}>{it.name}</span>
+                <span className={`shrink-0 font-semibold tabular-nums ${checked[i] ? "text-ink" : "text-muted line-through"}`}>{money.format(it.price)}</span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-2 flex items-baseline justify-between border-t border-forest/15 px-2 pt-3">
+          <span className="text-sm text-muted">Selected total</span>
+          <span className="text-2xl font-semibold tabular-nums text-forest">{money.format(selectedTotal)}</span>
+        </div>
+        {cart.total !== null && Math.abs(cart.total - allTotal) > 0.009 && (
+          <p className="px-2 pt-1 text-xs text-muted">Cart total on screen: {money.format(cart.total)} (may include tax or delivery)</p>
+        )}
+        {cart.currency && cart.currency !== "USD" && <p className="px-2 pt-1 text-xs text-muted">Prices shown in {cart.currency}</p>}
+        <PrimaryButton
+          className="mt-4"
+          disabled={!selected.length}
+          onClick={() => !demo && onConfirm({ name: cartLabel(selected.map((s) => s.name)), price: selectedTotal, items: selected })}
+        >
+          {selected.length ? `Pause & think · ${money.format(selectedTotal)}` : "Tick at least one item"}
+        </PrimaryButton>
+        <button type="button" onClick={reset} className="mt-2 w-full py-1 text-sm font-medium text-muted hover:text-forest">
+          Start over
+        </button>
+      </div>
+    );
+  }
+
+  if (snap.phase === "reading") {
+    return (
+      <div className="flex items-center gap-4 rounded-2xl border border-forest/20 bg-white p-4" aria-live="polite">
+        <div className="relative h-24 w-16 shrink-0 overflow-hidden rounded-lg bg-cream-dark">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a local blob: preview, not a remote image */}
+          <img src={snap.preview} alt="" className="h-full w-full object-cover object-top opacity-80" />
+          <div className="scan absolute inset-x-0 h-6" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold text-forest">Reading your cart…</p>
+          <div className="mt-3 space-y-2">
+            <div className="shimmer h-3 w-full rounded" />
+            <div className="shimmer h-3 w-4/5 rounded" />
+            <div className="shimmer h-3 w-3/5 rounded" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div
+        onDragOver={(e) => {
+          if (demo) return;
+          e.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(e) => {
+          if (demo) return;
+          e.preventDefault();
+          setDragging(false);
+          const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith("image/")) ?? e.dataTransfer.files[0];
+          if (file) handleFile(file);
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => !demo && fileRef.current?.click()}
+          className={`flex w-full flex-col items-center rounded-2xl border-2 border-dashed px-5 py-7 text-center transition ${
+            dragging ? "border-forest bg-forest-light" : "border-forest/30 bg-forest-light/30 hover:border-forest/60 hover:bg-forest-light/60"
+          }`}
+        >
+          <span className="text-4xl" aria-hidden>
+            📸
+          </span>
+          <span className="mt-2 text-lg font-semibold text-ink">Snap your cart</span>
+          <span className="mt-1 text-sm text-muted">Upload a screenshot of your cart or checkout</span>
+          <span className="mt-3 text-xs text-muted/80">Tap to choose · drag &amp; drop · paste (⌘V)</span>
+        </button>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => pick(e.currentTarget)} />
+      <input
+        ref={cameraRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        onChange={(e) => pick(e.currentTarget)}
+      />
+      <div className="mt-2 flex items-center justify-center gap-4 text-sm font-medium">
+        <button type="button" onClick={() => !demo && cameraRef.current?.click()} className="hidden text-forest underline-offset-4 hover:underline pointer-coarse:inline">
+          📷 Take a photo
+        </button>
+        <button type="button" onClick={() => !demo && trySample()} className="text-forest underline-offset-4 hover:underline">
+          Try with a sample cart
+        </button>
+      </div>
+      {snap.phase === "error" && (
+        <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm text-amber-800" role="alert">
+          {snap.message}
+        </p>
+      )}
+      <p className="mt-2 text-center text-[11px] text-muted/80">Your picture is read once and never stored.</p>
+    </div>
+  );
+}
+
+type PauseDemo = { snap?: SnapState };
+
+function PauseCard({ onPause, onBack, demo }: { onPause: (item: Item) => void; onBack: () => void; demo?: PauseDemo }) {
+  const [name, setName] = useState("");
+  const [price, setPrice] = useState("");
+  const valid = name.trim().length > 0 && Number(price) > 0;
 
   return (
     <Card className="fade-up">
@@ -656,72 +795,37 @@ function PauseCard({ onPause, onBack, demo }: { onPause: (item: Item) => void; o
         ← Home
       </button>
       <h2 className="mt-4 text-2xl font-semibold tracking-tight">What are you about to buy?</h2>
+
+      <div className="mt-5">
+        <SnapCart onConfirm={onPause} demo={demo?.snap} />
+      </div>
+
+      <div className="my-6 flex items-center gap-3 text-xs font-medium uppercase tracking-wider text-muted">
+        <span className="h-px flex-1 bg-cream-dark" />
+        or type it in
+        <span className="h-px flex-1 bg-cream-dark" />
+      </div>
+
       <form
-        className="mt-6 space-y-4"
+        className="space-y-4"
         onSubmit={(e) => {
           e.preventDefault();
           if (!valid || demo) return;
-          onPause({ name: name.trim(), price: Number(price), link: link.trim() });
+          onPause({ name: name.trim(), price: Number(price) });
         }}
       >
-        <div>
-          <Field
-            label="Item name"
-            placeholder="Noise-cancelling headphones"
-            autoFocus={!demo}
-            readOnly={!!demo}
-            value={name}
-            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
-          />
-          {nameIsAuto && <p className="mt-1">{foundTag}</p>}
-        </div>
-
-        <div>
-          <Field
-            label="Product link"
-            hint="(optional)"
-            type="url"
-            inputMode="url"
-            placeholder="Paste a link to fill in name and price"
-            readOnly={!!demo}
-            value={demo ? "" : link}
-            onChange={(e) => onLinkChange(e.target.value)}
-          />
-          <div className="mt-1.5 min-h-5 text-sm" aria-live="polite">
-            {status.state === "loading" && (
-              <span className="flex items-center gap-2 text-muted">
-                <Spinner /> Reading the product…
-              </span>
-            )}
-            {/* When both were found, the small tags on the fields say so. This line covers the partial cases. */}
-            {status.state === "found" && !status.hasPrice && (
-              <span className="text-amber-700">{status.message ?? "Couldn't find the price on this page. Please type it."}</span>
-            )}
-            {status.state === "found" && status.hasPrice && status.currency && status.currency !== "USD" && (
-              <span className="text-muted">Price shown in {status.currency}</span>
-            )}
-            {(status.state === "blocked" || status.state === "error") && <span className="text-amber-700">{status.message}</span>}
-          </div>
-        </div>
-
-        <div>
-          <Field
-            label="Price"
-            type="text"
-            inputMode="decimal"
-            pattern="[0-9]*[.]?[0-9]*"
-            autoComplete="off"
-            placeholder="120"
-            readOnly={!!demo}
-            value={price}
-            onChange={(e) => {
-              const v = cleanMoney(e.target.value);
-              setForm((f) => ({ ...f, price: v }));
-            }}
-          />
-          {priceIsAuto && <p className="mt-1">{foundTag}</p>}
-        </div>
-
+        <Field label="Item name" placeholder="Noise-cancelling headphones" readOnly={!!demo} value={name} onChange={(e) => setName(e.target.value)} />
+        <Field
+          label="Price"
+          type="text"
+          inputMode="decimal"
+          pattern="[0-9]*[.]?[0-9]*"
+          autoComplete="off"
+          placeholder="120"
+          readOnly={!!demo}
+          value={price}
+          onChange={(e) => setPrice(cleanMoney(e.target.value))}
+        />
         <PrimaryButton type="submit" disabled={!valid}>
           Pause &amp; think
         </PrimaryButton>
@@ -774,6 +878,7 @@ function ResultCard({
       <div className="mt-4">
         <p className="text-sm text-muted">{item.name}</p>
         <p className="text-5xl font-semibold tracking-tight tabular-nums">{money.format(item.price)}</p>
+        {item.items && item.items.length > 1 && <p className="mt-1 text-xs text-muted">{item.items.length} items from your cart</p>}
       </div>
 
       <div className="mt-6">
@@ -1067,7 +1172,20 @@ function HomeScreen({
 /* ---------- Demo ---------- */
 
 const demoGoal = (): Goal => ({ name: "My birthday", target: 500, deadline: isoInDays(42), saved: 150 });
-const DEMO_ITEM: Item = { name: "AirPods", price: 120, link: "" };
+/** Matches public/sample-cart.png (fictional "Nova Shop"). */
+const SAMPLE_CART: Cart = {
+  items: [
+    { name: "Nova Wireless Earbuds", price: 129 },
+    { name: "Silicone Earbud Case", price: 16 },
+    { name: "USB-C Charging Cable, 2 m", price: 12 },
+  ],
+  total: 157,
+  currency: "USD",
+};
+/** In the walkthrough the cable is unticked: Earbuds + Case = $145. */
+const DEMO_CHECKED = [true, true, false];
+const DEMO_SELECTED = SAMPLE_CART.items.filter((_, i) => DEMO_CHECKED[i]);
+const DEMO_ITEM: Item = { name: cartLabel(DEMO_SELECTED.map((i) => i.name)), price: sumPrices(DEMO_SELECTED), items: DEMO_SELECTED };
 
 /** Sample pause history: 2 saved ($105 protected, part of the $150 already saved), 1 bought. Newest first. */
 function demoHistory(): HistoryEntry[] {
@@ -1087,11 +1205,10 @@ type DemoState = {
   screen: "setup" | "home" | "pause" | "result";
   step: number;
   values: GoalValues;
-  itemName: string;
-  itemPrice: string;
+  snap: SnapState;
   highlight?: "alert" | "save" | "pause";
   /** true once the walkthrough has tapped "Save it instead" */
-  savedAirPods: boolean;
+  savedCart: boolean;
   caption: string;
 };
 
@@ -1099,9 +1216,8 @@ const DEMO_START: DemoState = {
   screen: "setup",
   step: 0,
   values: EMPTY_GOAL,
-  itemName: "",
-  itemPrice: "",
-  savedAirPods: false,
+  snap: { phase: "idle" },
+  savedCart: false,
   caption: "Start with what you're saving for",
 };
 
@@ -1116,9 +1232,6 @@ function buildDemoScript(): { events: [number, (s: DemoState) => DemoState][]; t
   const typeGoal = (field: keyof GoalValues, text: string) => {
     for (let i = 1; i <= text.length; i++) at(70, (s) => ({ ...s, values: { ...s.values, [field]: text.slice(0, i) } }));
   };
-  const typeItem = (field: "itemName" | "itemPrice", text: string) => {
-    for (let i = 1; i <= text.length; i++) at(70, (s) => ({ ...s, [field]: text.slice(0, i) }));
-  };
   const g = demoGoal();
 
   typeGoal("name", g.name);
@@ -1129,17 +1242,17 @@ function buildDemoScript(): { events: [number, (s: DemoState) => DemoState][]; t
   at(700, (s) => ({ ...s, step: 3, caption: "…and what you've saved so far" }));
   typeGoal("saved", "150");
   at(550, (s) => ({ ...s, step: 4, caption: "Pause turns it into a weekly target" }));
-  at(1300, (s) => ({ ...s, screen: "home", caption: "Home is your Pod: progress, weekly target, recent pauses" }));
-  at(2200, (s) => ({ ...s, highlight: "pause", caption: "Tempted? Tap Pause before you buy" }));
-  at(1000, (s) => ({ ...s, screen: "pause", highlight: undefined, caption: "Tell Pause what you want" }));
-  typeItem("itemName", DEMO_ITEM.name);
-  at(120, (s) => s);
-  typeItem("itemPrice", "120");
-  at(600, (s) => ({ ...s, screen: "result", caption: "See what it really costs your Pod" }));
-  at(1800, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your Pod at risk" }));
-  at(1800, (s) => ({ ...s, highlight: "save", caption: "Choose “Save it instead”…" }));
-  at(1600, (s) => ({ ...s, screen: "home", highlight: undefined, savedAirPods: true, caption: "…and you're back home, with your Pod $120 fuller" }));
-  t += 2800;
+  at(1100, (s) => ({ ...s, screen: "home", caption: "Home is your Pod: progress, weekly target, recent pauses" }));
+  at(1800, (s) => ({ ...s, highlight: "pause", caption: "Tempted? Tap Pause before you buy" }));
+  at(900, (s) => ({ ...s, screen: "pause", highlight: undefined, caption: "Snap your cart: upload a screenshot" }));
+  at(1200, (s) => ({ ...s, snap: { phase: "reading", preview: "/sample-cart.png" }, caption: "AI reads every item in your cart…" }));
+  at(1400, (s) => ({ ...s, snap: { phase: "found", cart: { ...SAMPLE_CART, ms: null }, checked: [true, true, true] }, caption: "Found 3 items. Untick anything you'd skip" }));
+  at(1400, (s) => ({ ...s, snap: { phase: "found", cart: { ...SAMPLE_CART, ms: null }, checked: DEMO_CHECKED }, caption: `…and the total updates: ${money.format(DEMO_ITEM.price)}` }));
+  at(1300, (s) => ({ ...s, screen: "result", caption: "See what it really costs your Pod" }));
+  at(1600, (s) => ({ ...s, highlight: "alert", caption: "Heads up: this puts your Pod at risk" }));
+  at(1600, (s) => ({ ...s, highlight: "save", caption: "Choose “Save it instead”…" }));
+  at(1500, (s) => ({ ...s, screen: "home", highlight: undefined, savedCart: true, caption: `…and you're back home, with your Pod ${money.format(DEMO_ITEM.price)} fuller` }));
+  t += 2500;
   return { events, total: t };
 }
 
@@ -1159,10 +1272,10 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
   }, [state.screen]);
 
   const noop = () => {};
-  const after = state.savedAirPods;
+  const after = state.savedCart;
   const goal = after ? { ...before.goal, saved: before.goal.saved + DEMO_ITEM.price } : before.goal;
   const history = after
-    ? [{ id: "demo-airpods", name: DEMO_ITEM.name, price: DEMO_ITEM.price, date: new Date().toISOString(), decision: "saved" as const }, ...before.history]
+    ? [{ id: "demo-cart", name: DEMO_ITEM.name, price: DEMO_ITEM.price, date: new Date().toISOString(), decision: "saved" as const }, ...before.history]
     : before.history;
 
   return (
@@ -1181,7 +1294,7 @@ function DemoWalkthrough({ onExit }: { onExit: () => void }) {
             highlight={state.highlight === "pause" ? "pause" : undefined}
           />
         )}
-        {state.screen === "pause" && <PauseCard onPause={noop} onBack={noop} demo={{ name: state.itemName, price: state.itemPrice }} />}
+        {state.screen === "pause" && <PauseCard onPause={noop} onBack={noop} demo={{ snap: state.snap }} />}
         {state.screen === "result" && (
           <ResultCard
             item={DEMO_ITEM}
@@ -1285,6 +1398,7 @@ export default function PauseApp() {
         body: JSON.stringify({
           itemName: it.name,
           price: it.price,
+          items: it.items,
           goalName: goal.name,
           target: goal.target,
           saved: goal.saved,

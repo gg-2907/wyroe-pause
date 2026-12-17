@@ -82,3 +82,25 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .toast { animation-name: none; }
 }
+
+/* "Reading your cart…": shimmer lines + a scan bar over the screenshot preview */
+@keyframes shimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+.shimmer {
+  background: linear-gradient(90deg, #ede6d6 25%, #f9f6ef 50%, #ede6d6 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+@keyframes scan {
+  from { top: -25%; }
+  to { top: 100%; }
+}
+.scan {
+  background: linear-gradient(180deg, transparent, rgba(31, 77, 58, 0.35), transparent);
+  animation: scan 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .shimmer, .scan { animation: none; }
+}
