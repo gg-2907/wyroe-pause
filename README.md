@@ -6,33 +6,44 @@ Set a goal. Pause before you buy. See what it really costs.
 
 🎯 Set your goal → ⏸ Pause before you buy → 💚 Keep what matters
 
-The welcome screen offers **Get started**, **Try a demo** (loads sample data) and **▶ See how it works** (a 15-second walkthrough).
+The welcome screen offers **Get started**, **Try a demo** (loads sample data and lands on Home) and **▶ See how it works** (a short walkthrough that ends on Home).
 
 ### Set your goal (one question per screen)
 
-Your goal lives in a single **Pod**, e.g. *"Birthday Pod 🎂"*.
+Your goal lives in a single **Pod**: the name you type, shown with an emoji (e.g. "My birthday" → 🎂 My birthday). Your wording is kept exactly as typed.
 
 1. What are you saving for? (e.g. "My birthday")
 2. How much do you need?
 3. By when? (date picker, or quick picks: 2 weeks / 1 month / 3 months)
 4. How much have you saved so far? (or "Starting from $0")
 
-Pause turns that into a weekly target: *"Save $59 a week to fill your Birthday Pod 🎂."*
+Pause turns that into a weekly target: *"Save $59 a week to fill your Pod."*
+
+### Home: your Pod first
+
+After setup (and on every return visit) you land on **Home**:
+
+- Your **Pod card**: emoji and name, % and progress bar, "$150 of $500 · 42 days left", and "Save $59/week to stay on track"
+- A big **⏸ Pause before you buy** button
+- **Protected by Pause**: the running total of everything you chose not to buy
+- **Recent pauses**: your last 5 paused items with ✅ Saved / 🛍 Bought badges (and "See all" when there are more)
+
+"Edit Pod" on the Pod card changes your goal, and tapping the logo always brings you back Home.
 
 ### Pause before you buy
 
-Enter an item and its price (or paste a link). Wyroe Pause shows what it really costs your Pod:
+Tap **⏸ Pause before you buy**, then enter an item and its price (or paste a link). Wyroe Pause shows what it really costs your Pod:
 
 - **% of what's left in your Pod**: price ÷ (target − saved)
 - **"You'd need to save $Y/week instead of $X"**: (target − saved + price) ÷ weeks left
 - **"Or your goal slips N weeks"**: price ÷ your weekly target
-- **A warning** when the item is 25% or more of what's left: *"⚠️ This puts your Birthday Pod 🎂 at risk"*
+- **A warning** when the item is 25% or more of what's left: *"⚠️ This puts your Pod at risk"*
 - **An AI coach line**: a short, warm, goal-aware nudge
 
 Then you choose:
 
-- **Save it instead.** A celebration. The price goes into your Pod (the progress bar moves up) and is added to your running *Money protected with Pause* total.
-- **Buy anyway.** This stays locked until you type `I still want this` exactly.
+- **Save it instead.** Back to Home with a short toast: the price goes into your Pod (the bar moves up) and into *Protected by Pause*.
+- **Buy anyway.** This stays locked until you type `I still want this` exactly. Either choice is recorded in your recent pauses.
 
 Everything is stored in your browser's `localStorage`. There is no database and no account.
 

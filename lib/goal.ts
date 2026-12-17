@@ -12,37 +12,36 @@ const DAY_MS = 86_400_000;
 /** Round money up to the next whole dollar, ignoring float noise (e.g. 100.0000001). */
 export const ceilMoney = (n: number) => Math.ceil(n - 1e-9);
 
-/** "My birthday" → "birthday", so "your [goal]" reads naturally ("your birthday", not "your My birthday"). */
+/**
+ * "My birthday" → "birthday", used only inside the coach's fallback sentence ("Your birthday doesn't.").
+ * Case is never changed. Everywhere else the UI shows the name exactly as typed.
+ */
 export function goalPhrase(name: string): string {
   const stripped = name.trim().replace(/^my\s+/i, "");
   return stripped || name.trim();
 }
 
+// Whole-word matches only, so "card" isn't a car and "unicorn" isn't uni.
 const POD_EMOJI: [RegExp, string][] = [
-  [/birthday|bday|party/i, "🎂"],
-  [/trip|travel|holiday|vacation|flight|japan|europe|beach/i, "✈️"],
-  [/wedding|ring|engage/i, "💍"],
-  [/house|home|rent|deposit|apartment|flat/i, "🏠"],
-  [/car|scooter/i, "🚗"],
-  [/bike|cycle/i, "🚲"],
-  [/laptop|computer|macbook|pc/i, "💻"],
-  [/phone|iphone/i, "📱"],
-  [/school|college|tuition|course|uni/i, "🎓"],
-  [/gift|present|christmas/i, "🎁"],
-  [/baby/i, "👶"],
-  [/pet|dog|cat|puppy/i, "🐾"],
-  [/concert|music|guitar|festival/i, "🎵"],
-  [/emergency|rainy|safety/i, "🛟"],
+  [/\b(birthday|bday|party)\b/i, "🎂"],
+  [/\b(trip|travel|holiday|vacation|flight|japan|europe|beach)\b/i, "✈️"],
+  [/\b(wedding|ring|engagement)\b/i, "💍"],
+  [/\b(house|home|rent|deposit|apartment|flat)\b/i, "🏠"],
+  [/\b(car|scooter)\b/i, "🚗"],
+  [/\b(bike|bicycle|cycling)\b/i, "🚲"],
+  [/\b(laptop|computer|macbook|pc)\b/i, "💻"],
+  [/\b(phone|iphone|pixel|galaxy)\b/i, "📱"],
+  [/\b(school|college|tuition|course|uni|university)\b/i, "🎓"],
+  [/\b(gift|gifts|present|presents|christmas)\b/i, "🎁"],
+  [/\bbaby\b/i, "👶"],
+  [/\b(pet|dog|cat|puppy|kitten)\b/i, "🐾"],
+  [/\b(concert|music|guitar|festival)\b/i, "🎵"],
+  [/\b(emergency|rainy day|safety net)\b/i, "🛟"],
 ];
 
-/** "My birthday" → "Birthday Pod 🎂". The one savings goal is shown as a Pod in the UI. */
-export function podName(name: string, withEmoji = true): string {
-  const phrase = goalPhrase(name);
-  const title = phrase.charAt(0).toUpperCase() + phrase.slice(1);
-  const base = /\bpod$/i.test(title) ? title : `${title} Pod`;
-  if (!withEmoji) return base;
-  const emoji = POD_EMOJI.find(([re]) => re.test(name))?.[1] ?? "🎯";
-  return `${base} ${emoji}`;
+/** The Pod's emoji, picked from the goal name ("My birthday" → 🎂). The name itself is never changed. */
+export function podEmoji(name: string): string {
+  return POD_EMOJI.find(([re]) => re.test(name))?.[1] ?? "🎯";
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -85,14 +84,13 @@ export function weeksUntil(iso: string): number {
   return Math.max(1, Math.ceil((Number.isFinite(days) ? days : 7) / 7));
 }
 
+/** Always in days: "42 days left". */
 export function timeLeftLabel(iso: string): string {
   const days = daysUntil(iso);
   if (!Number.isFinite(days)) return "";
   if (days < 0) return "past your date";
   if (days === 0) return "due today";
-  if (days < 14) return `${days} day${days === 1 ? "" : "s"} left`;
-  const weeks = weeksUntil(iso);
-  return `${weeks} weeks left`;
+  return `${days} day${days === 1 ? "" : "s"} left`;
 }
 
 export type Plan = { remaining: number; weeks: number; weekly: number };
