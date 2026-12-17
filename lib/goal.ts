@@ -95,9 +95,19 @@ export function timeLeftLabel(iso: string): string {
 
 export type Plan = { remaining: number; weeks: number; weekly: number };
 
+/**
+ * Weeks left as an exact fraction of days (days left ÷ 7), so the weekly target doesn't jump
+ * at week boundaries. Once the date has passed (or is today) everything is due within 1 week.
+ */
+export function weeksFraction(iso: string): number {
+  const days = daysUntil(iso);
+  return days > 0 ? days / 7 : 1;
+}
+
+/** weekly = (target − saved) ÷ (days left ÷ 7), rounded UP to the nearest dollar. */
 export function plan(g: Goal): Plan {
   const remaining = Math.max(g.target - g.saved, 0);
-  const weeks = weeksUntil(g.deadline);
+  const weeks = weeksFraction(g.deadline);
   return { remaining, weeks, weekly: remaining > 0 ? ceilMoney(remaining / weeks) : 0 };
 }
 

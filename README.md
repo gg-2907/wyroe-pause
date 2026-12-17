@@ -23,7 +23,7 @@ Pause turns that into a weekly target: *"Save $59 a week to fill your Pod."*
 
 After setup (and on every return visit) you land on **Home**:
 
-- Your **Pod card**: emoji and name, % and progress bar, "$150 of $500 · 42 days left", and "Save $59/week to stay on track"
+- Your **Pod card**: emoji and name, % and progress bar, "$150 of $500 · 42 days left", and "Save $59/week to stay on track". The weekly figure is (target − saved) ÷ (days left ÷ 7), rounded up to the nearest dollar. **+ Add money** adds to what you've saved.
 - A big **⏸ Pause before you buy** button
 - **Protected by Pause**: the running total of everything you chose not to buy
 - **Recent pauses**: your last 5 paused items with ✅ Saved / 🛍 Bought badges (and "See all" when there are more)

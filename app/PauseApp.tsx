@@ -709,6 +709,7 @@ function HomeScreen({
   fromSaved,
   onPause,
   onEditPod,
+  onAddMoney,
   highlight,
 }: {
   goal: Goal;
@@ -718,11 +719,28 @@ function HomeScreen({
   fromSaved?: number;
   onPause: () => void;
   onEditPod: () => void;
+  onAddMoney?: (amount: number) => void;
   highlight?: "pause";
 }) {
   const [shownSaved, setShownSaved] = useState(fromSaved ?? goal.saved);
   const [showAll, setShowAll] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [addValue, setAddValue] = useState("");
   const pauseRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (adding) addRef.current?.focus();
+  }, [adding]);
+
+  const addAmount = Number(addValue);
+  const canAdd = addValue !== "" && addAmount > 0;
+  const submitAdd = () => {
+    if (!canAdd || !onAddMoney) return;
+    onAddMoney(addAmount);
+    setAddValue("");
+    setAdding(false);
+  };
 
   useEffect(() => {
     const t = setTimeout(() => setShownSaved(goal.saved), 400);
@@ -765,6 +783,64 @@ function HomeScreen({
             <>🎉 Your Pod is full. You did it!</>
           )}
         </p>
+
+        {onAddMoney && (
+          <div className="mt-3">
+            {!adding ? (
+              <button
+                type="button"
+                onClick={() => setAdding(true)}
+                className="text-sm font-medium text-forest underline-offset-4 hover:underline"
+              >
+                + Add money
+              </button>
+            ) : (
+              <form
+                className="flex items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitAdd();
+                }}
+              >
+                <div className="flex min-w-0 flex-1 items-center rounded-xl border border-cream-dark bg-cream/60 px-3 transition focus-within:border-forest focus-within:bg-white">
+                  <span className="text-base font-semibold text-muted">$</span>
+                  <input
+                    ref={addRef}
+                    type="text"
+                    inputMode="decimal"
+                    pattern="[0-9]*[.]?[0-9]*"
+                    autoComplete="off"
+                    aria-label="Amount to add"
+                    placeholder="50"
+                    value={addValue}
+                    onChange={(e) => setAddValue(cleanMoney(e.target.value))}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setAdding(false);
+                    }}
+                    className="w-full min-w-0 bg-transparent px-2 py-2 text-base font-semibold tabular-nums text-ink outline-none placeholder:font-normal placeholder:text-muted/50"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!canAdd}
+                  className="shrink-0 rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-white transition hover:bg-forest-dark disabled:opacity-40"
+                >
+                  Add
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdding(false);
+                    setAddValue("");
+                  }}
+                  className="shrink-0 px-1 text-sm font-medium text-muted hover:text-forest"
+                >
+                  Cancel
+                </button>
+              </form>
+            )}
+          </div>
+        )}
       </Card>
 
       <div ref={pauseRef} className={highlight === "pause" ? "rounded-2xl ring-4 ring-amber-300 ring-offset-4 ring-offset-cream demo-glow" : ""}>
@@ -1081,6 +1157,12 @@ export default function PauseApp() {
     goHome({ toast: buyToast(item.name) });
   };
 
+  const handleAddMoney = (amount: number) => {
+    if (!goal) return;
+    persistGoal({ ...goal, saved: goal.saved + amount });
+    setToast({ id: Date.now(), text: `💰 ${money.format(amount)} added to your Pod.` });
+  };
+
   const logoTarget: View | null = view === "demo" ? null : goal ? "home" : "welcome";
 
   return (
@@ -1138,6 +1220,7 @@ export default function PauseApp() {
             fromSaved={fromSaved}
             onPause={() => setView("pause")}
             onEditPod={() => setView("setup")}
+            onAddMoney={handleAddMoney}
           />
         )}
         {view === "pause" && <PauseCard onPause={handlePause} onBack={() => goHome()} />}
