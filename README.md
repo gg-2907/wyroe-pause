@@ -1,8 +1,14 @@
 # Wyroe Pause
 
+▶ **Live:** https://wyroe-pause.vercel.app
+
 **A pocket pause button that protects your savings goal from impulse buys.**
 
 Set a goal. Pause before you buy. See what it really costs.
+
+## Who it's for
+
+For young people saving toward a real goal (a trip, a birthday, a new phone) who lose progress to sales and impulse buys. Budget apps show what you spent after it's gone; Pause steps in before you buy.
 
 ## How it works
 
@@ -72,6 +78,15 @@ Open http://localhost:3000.
 Wyroe Pause was built during the **Fireworks Ultra-fast Buildathon (Dec 14–20, 2026)** with **Claude Code on Fireworks Nexus Auto**. The AI coach runs on Fireworks AI inference, so the "pause and reflect" nudge comes back fast enough to feel instant at the moment of temptation.
 
 **Disclosure:** this app was built with AI coding assistance (Claude Code). The product design, decisions, and testing direction were human-led; the implementation was AI-assisted.
+
+## How I used Fireworks Nexus
+
+Built with **Claude Code on Nexus Auto** with **Ultra-fast**. Nexus routed the hard steps to **Claude Opus 5.5** and routine steps to open models (**DeepSeek V4.1 Flash 1214**, **GLM 5.3 Flash**, **GLM 5.3**).
+
+- **~59M tokens**, about **$1 of Fireworks spend** — versus an estimated **$21** if it had all run on Claude Opus 5.5
+- **55% cache hit rate** (per my Nexus dashboard)
+
+**Example:** when Snap your cart returned no items, Nexus helped diagnose that the model couldn't read images and switch to a vision model with robust parsing.
 
 ---
 
