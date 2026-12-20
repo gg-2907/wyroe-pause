@@ -44,7 +44,7 @@ Open http://localhost:3000.
 | `FIREWORKS_VISION_MODEL` | No       | Model A, reads cart screenshots. Defaults to `accounts/fireworks/models/glm-5p3-flash`.                          |
 | `FIREWORKS_TEXT_MODEL`   | No       | Model B, writes the coach's nudge. Defaults to `accounts/fireworks/models/deepseek-v4p1-flash-1214`.              |
 
-\* Without a key, Snap your cart asks you to type the item in, and the coach falls back to: *"Sales come back. Your [goal] doesn't. Wait 24 hours?"*
+\* Without a key, Snap your cart asks you to type the item in, and the coach falls back to: *"Sales come back. Your [goal] Pod doesn't. Wait 24 hours?"*
 
 `.env*` files are git-ignored (except `.env.example`). **Never commit your key.**
 

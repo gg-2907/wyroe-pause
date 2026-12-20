@@ -1,7 +1,7 @@
 // Model B (fast text): write one short, goal-aware nudge using the cart items and the Pod goal.
 // Server-only. Falls back to a friendly built-in line if the key is missing or the call fails.
 
-import { fallbackCoachLine } from "@/lib/goal";
+import { fallbackCoachLine, podRef } from "@/lib/goal";
 import { TEXT_MODEL, chat, fireworksKey } from "@/lib/fireworks";
 
 type CoachRequest = {
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
   const percentOfLeft = num(body.percentOfLeft);
 
   const facts = [
-    `Their savings goal (their "Pod") is "${goalName}".`,
+    `Their savings goal lives in a Pod, and you must refer to it as "${podRef(goalName)}" — always those words, lowercase first letter, e.g. "your birthday Pod". Never use the raw goal name "${goalName}" alone.`,
     target != null && saved != null ? `Target ${money(target)}, saved ${money(saved)} so far.` : "",
     weeksLeft != null ? `About ${Math.round(weeksLeft)} weeks left.` : "",
     items.length > 1
@@ -65,8 +65,8 @@ export async function POST(request: Request) {
 
   const instruction =
     items.length > 1
-      ? "Reply with ONE short, warm, non-judgmental sentence (max 28 words) that names their goal and suggests either dropping a specific item from the cart, a cheaper alternative, or waiting 24 hours. No preamble, no quotes, no emojis."
-      : "Reply with ONE short, warm, non-judgmental sentence (max 25 words) that names their goal and suggests a cheaper alternative or waiting 24 hours. No preamble, no quotes, no emojis.";
+      ? `Reply with ONE short, warm, non-judgmental sentence (max 28 words) that refers to the goal as "${podRef(goalName)}" and suggests either dropping a specific item from the cart, a cheaper alternative, or waiting 24 hours. No preamble, no quotes, no emojis.`
+      : `Reply with ONE short, warm, non-judgmental sentence (max 25 words) that refers to the goal as "${podRef(goalName)}" and suggests a cheaper alternative or waiting 24 hours. No preamble, no quotes, no emojis.`;
 
   try {
     const line = await chat({

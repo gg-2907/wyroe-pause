@@ -13,12 +13,19 @@ const DAY_MS = 86_400_000;
 export const ceilMoney = (n: number) => Math.ceil(n - 1e-9);
 
 /**
- * "My birthday" → "birthday", used only inside the coach's fallback sentence ("Your birthday doesn't.").
- * Case is never changed. Everywhere else the UI shows the name exactly as typed.
+ * Lowercase-friendly phrase for the coach: "My birthday" → "birthday", "Birthday" → "birthday",
+ * while camel-case names keep their case ("iPhone" → "iPhone"). Used as "your [phrase] Pod".
+ * Everywhere in the UI the goal name is shown exactly as typed.
  */
 export function goalPhrase(name: string): string {
-  const stripped = name.trim().replace(/^my\s+/i, "");
-  return stripped || name.trim();
+  const stripped = name.trim().replace(/^my\s+/i, "") || name.trim();
+  // Lowercase a plain first word ("Birthday" → "birthday") but keep names like "iPhone".
+  return stripped.replace(/^(\S+)/, (w) => (/[A-Z]/.test(w.slice(1)) ? w : w[0].toLowerCase() + w.slice(1)));
+}
+
+/** The way the coach refers to the goal: "your birthday Pod". */
+export function podRef(name: string): string {
+  return `your ${goalPhrase(name)} Pod`;
 }
 
 // Whole-word matches only, so "card" isn't a car and "unicorn" isn't uni.
@@ -136,5 +143,5 @@ export function itemImpact(g: Goal, price: number): ItemImpact {
 }
 
 export function fallbackCoachLine(goalName: string): string {
-  return `Sales come back. Your ${goalPhrase(goalName)} doesn't. Wait 24 hours?`;
+  return `Sales come back. Your ${goalPhrase(goalName)} Pod doesn't. Wait 24 hours?`;
 }
