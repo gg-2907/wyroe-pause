@@ -17,7 +17,17 @@ import {
 import { type Cart, type CartItem, MAX_IMAGE_SIDE, MAX_UPLOAD_BYTES, cartLabel, sumPrices } from "@/lib/cart";
 
 /** What's being paused: one typed item, or the ticked items from a snapped cart. */
-type Item = { name: string; price: number; items?: CartItem[] };
+type Item = {
+  name: string;
+  price: number;
+  items?: CartItem[];
+  /** Vision model + measured time, when the item came from Snap your cart. */
+  snap?: { model: string | null; ms: number | null };
+};
+
+/** Pipeline info shown in "Under the hood" on the result screen. */
+type CoachMeta = { model: string | null; ms: number | null; source: "ai" | "fallback" };
+type Pipeline = { snap?: { model: string | null; ms: number | null }; coach?: CoachMeta | null };
 
 type Decision = "saved" | "bought";
 type HistoryEntry = { id: string; name: string; price: number; date: string; decision: Decision };
@@ -467,6 +477,17 @@ function SetupFlow({
 
 /* ---------- Welcome ---------- */
 
+const PRIVACY_LINE = "No account. No bank login. Your data never leaves your device.";
+
+function PrivacyLine({ className = "" }: { className?: string }) {
+  return (
+    <p className={`flex items-center justify-center gap-1.5 text-center text-xs leading-relaxed text-muted ${className}`}>
+      <span aria-hidden>🔒</span>
+      <span>{PRIVACY_LINE}</span>
+    </p>
+  );
+}
+
 const WELCOME_STEPS = [
   { icon: "🎯", label: "Set your goal" },
   { icon: "⏸️", label: "Pause before you buy" },
@@ -516,6 +537,7 @@ function WelcomeCard({ onStart, onTryDemo, onWatchDemo }: { onStart: () => void;
           ▶ See how it works
         </button>
       </div>
+      <PrivacyLine className="mt-6" />
     </Card>
   );
 }
@@ -525,7 +547,7 @@ function WelcomeCard({ onStart, onTryDemo, onWatchDemo }: { onStart: () => void;
 /** Originals above this are refused before decoding; everything is shrunk to ≤1600px JPEG (≤5 MB) before upload. */
 const MAX_ORIGINAL_BYTES = 25 * 1024 * 1024;
 
-type SnapResult = Cart & { ms: number | null };
+type SnapResult = Cart & { ms: number | null; model?: string | null };
 type SnapState =
   | { phase: "idle" }
   | { phase: "reading"; preview: string }
@@ -597,7 +619,13 @@ function SnapCart({ onConfirm, demo }: { onConfirm: (item: Item) => void; demo?:
         setOwn({ phase: "error", message: data.message ?? "Couldn't read that cart. Please type it in." });
         return;
       }
-      const cart: SnapResult = { items: data.items, total: data.total ?? null, currency: data.currency ?? null, ms: data.ms ?? null };
+      const cart: SnapResult = {
+        items: data.items,
+        total: data.total ?? null,
+        currency: data.currency ?? null,
+        ms: typeof data.ms === "number" ? data.ms : null,
+        model: typeof data.model === "string" ? data.model : null,
+      };
       setOwn({ phase: "found", cart, checked: cart.items.map(() => true) });
     } catch (e) {
       if (id !== runId.current) return;
@@ -690,7 +718,15 @@ function SnapCart({ onConfirm, demo }: { onConfirm: (item: Item) => void; demo?:
         <PrimaryButton
           className="mt-4"
           disabled={!selected.length}
-          onClick={() => !demo && onConfirm({ name: cartLabel(selected.map((s) => s.name)), price: selectedTotal, items: selected })}
+          onClick={() =>
+            !demo &&
+            onConfirm({
+              name: cartLabel(selected.map((s) => s.name)),
+              price: selectedTotal,
+              items: selected,
+              snap: { model: cart.model ?? null, ms: cart.ms },
+            })
+          }
         >
           {selected.length ? `Pause & think · ${money.format(selectedTotal)}` : "Tick at least one item"}
         </PrimaryButton>
@@ -836,6 +872,56 @@ function PauseCard({ onPause, onBack, demo }: { onPause: (item: Item) => void; o
 
 /* ---------- Result ---------- */
 
+const shortModel = (m: string | null | undefined) => (m ? m.replace(/^accounts\/fireworks\/models\//, "") : "—");
+const secs = (ms: number | null | undefined) => (typeof ms === "number" ? `${(ms / 1000).toFixed(2)}s` : "—");
+
+function UnderTheHood({ item, pipeline }: { item: Item; pipeline: Pipeline }) {
+  const { snap, coach } = pipeline;
+  const hasSnap = !!snap || !!(item.items && item.items.length > 0);
+  return (
+    <details className="group mt-4 rounded-2xl border border-cream-dark bg-white/60 text-xs">
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 rounded-2xl px-4 py-3 font-medium text-muted transition hover:text-forest [&::-webkit-details-marker]:hidden">
+        <span>Under the hood</span>
+        <span className="text-[10px] transition-transform group-open:rotate-180" aria-hidden>
+          ▾
+        </span>
+      </summary>
+      <div className="space-y-3 border-t border-cream-dark px-4 py-3.5">
+        {hasSnap ? (
+          <div>
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="font-medium text-ink">📸 Vision model</span>
+              <span className="tabular-nums text-muted">{secs(snap?.ms)}</span>
+            </div>
+            <p className="mt-0.5 font-mono text-[11px] text-muted">{shortModel(snap?.model)}</p>
+            {item.items && (
+              <>
+                <p className="mt-2 font-medium text-ink">Items JSON</p>
+                <pre className="mt-1 overflow-x-auto rounded-lg bg-cream/80 p-2.5 font-mono text-[11px] leading-relaxed text-ink">
+                  {JSON.stringify({ items: item.items, total: item.price }, null, 2)}
+                </pre>
+              </>
+            )}
+          </div>
+        ) : (
+          <p>
+            <span className="font-medium text-ink">📸 Vision model</span> <span className="text-muted">— skipped, typed in by hand</span>
+          </p>
+        )}
+        <div>
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-medium text-ink">💬 Coach model</span>
+            <span className="tabular-nums text-muted">{coach ? secs(coach.ms) : "…"}</span>
+          </div>
+          <p className="mt-0.5 font-mono text-[11px] text-muted">
+            {!coach ? "streaming…" : coach.source === "ai" ? shortModel(coach.model) : "built-in fallback"}
+          </p>
+        </div>
+      </div>
+    </details>
+  );
+}
+
 function ResultCard({
   item,
   impact,
@@ -845,6 +931,7 @@ function ResultCard({
   onBuy,
   onBack,
   highlight,
+  pipeline,
 }: {
   item: Item;
   impact: ItemImpact;
@@ -854,6 +941,7 @@ function ResultCard({
   onBuy: () => void;
   onBack: () => void;
   highlight?: "alert" | "save";
+  pipeline?: Pipeline;
 }) {
   const [confirm, setConfirm] = useState("");
   const unlocked = confirm.trim() === CONFIRM_PHRASE;
@@ -932,10 +1020,14 @@ function ResultCard({
               <div className="h-3 w-2/3 animate-pulse rounded bg-cream-dark" />
             </div>
           ) : (
-            <p className="mt-1 text-[15px] leading-relaxed text-ink">{coach}</p>
+            <p className="mt-1 text-[15px] leading-relaxed text-ink" aria-live="polite">
+              {coach}
+            </p>
           )}
         </div>
       </div>
+
+      {pipeline && <UnderTheHood item={item} pipeline={pipeline} />}
 
       <div className="mt-8 space-y-4">
         <div ref={saveRef} className={highlight === "save" ? glow : ""}>
@@ -1165,6 +1257,8 @@ function HomeScreen({
           </span>
         </a>
       )}
+
+      <PrivacyLine className="pt-2" />
     </div>
   );
 }
@@ -1343,13 +1437,35 @@ export default function PauseApp() {
   const [item, setItem] = useState<Item | null>(null);
   const [coach, setCoach] = useState("");
   const [coachLoading, setCoachLoading] = useState(false);
+  const [coachMeta, setCoachMeta] = useState<CoachMeta | null>(null);
   const [toast, setToast] = useState<ToastMsg | null>(null);
   // Set right after "Save it instead" so Home animates the bar up from the old amount.
   const [fromSaved, setFromSaved] = useState<number | undefined>(undefined);
+  // Word-by-word reveal of the streamed coach line.
+  const revealRef = useRef<{ pending: string; timer: number | null; done: boolean; runId: number }>({
+    pending: "",
+    timer: null,
+    done: false,
+    runId: 0,
+  });
+
+  const stopReveal = useCallback(() => {
+    const r = revealRef.current;
+    if (r.timer !== null) {
+      window.clearInterval(r.timer);
+      r.timer = null;
+    }
+  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
-  }, [view]);
+    if (view !== "result") {
+      revealRef.current.runId++;
+      stopReveal();
+    }
+  }, [view, stopReveal]);
+
+  useEffect(() => () => stopReveal(), [stopReveal]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1389,7 +1505,43 @@ export default function PauseApp() {
     if (!goal) return;
     setItem(it);
     setView("result");
+    setCoach("");
+    setCoachMeta(null);
     setCoachLoading(true);
+
+    // Each pause gets a fresh reveal session; older streams are ignored.
+    const r = revealRef.current;
+    const runId = ++r.runId;
+    stopReveal();
+    r.pending = "";
+    r.done = false;
+    let gotAny = false;
+
+    const startReveal = () => {
+      if (r.timer !== null) return;
+      r.timer = window.setInterval(() => {
+        if (runId !== r.runId) return stopReveal();
+        const m = /^\s*(\S+\s*)/.exec(r.pending);
+        if (!m) {
+          if (r.done) stopReveal();
+          return;
+        }
+        r.pending = r.pending.slice(m[0].length);
+        setCoach((c) => c + m[1]);
+      }, 38);
+    };
+    const push = (text: string) => {
+      if (runId !== r.runId) return;
+      gotAny = true;
+      r.pending += text;
+      setCoachLoading(false);
+      startReveal();
+    };
+    const finish = () => {
+      r.done = true;
+      if (!r.pending) stopReveal();
+    };
+
     const impact = itemImpact(goal, it.price);
     try {
       const res = await fetch("/api/coach", {
@@ -1409,12 +1561,45 @@ export default function PauseApp() {
           percentOfLeft: impact.percentOfLeft,
         }),
       });
-      const data = await res.json();
-      setCoach(data.line || fallbackCoachLine(goal.name));
+      if (!res.ok || !res.body) throw new Error(`coach ${res.status}`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      while (runId === r.runId) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl: number;
+        while ((nl = buf.indexOf("\n")) !== -1) {
+          const raw = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (!raw) continue;
+          try {
+            const ev = JSON.parse(raw) as { delta?: string; done?: boolean; model?: string | null; ms?: number; source?: string };
+            if (typeof ev.delta === "string") push(ev.delta);
+            if (ev.done) {
+              setCoachMeta({
+                model: typeof ev.model === "string" ? ev.model : null,
+                ms: typeof ev.ms === "number" ? ev.ms : null,
+                source: ev.source === "ai" ? "ai" : "fallback",
+              });
+            }
+          } catch {
+            // ignore malformed line
+          }
+        }
+      }
+      if (runId !== r.runId) return;
+      if (!gotAny) {
+        push(fallbackCoachLine(goal.name));
+        setCoachMeta({ model: null, ms: null, source: "fallback" });
+      }
+      finish();
     } catch {
-      setCoach(fallbackCoachLine(goal.name));
-    } finally {
-      setCoachLoading(false);
+      if (runId !== r.runId) return;
+      if (!gotAny) push(fallbackCoachLine(goal.name));
+      setCoachMeta({ model: null, ms: null, source: "fallback" });
+      finish();
     }
   };
 
@@ -1510,6 +1695,7 @@ export default function PauseApp() {
             onSave={handleSave}
             onBuy={handleBuy}
             onBack={() => setView("pause")}
+            pipeline={{ snap: item.snap, coach: coachMeta }}
           />
         )}
       </main>

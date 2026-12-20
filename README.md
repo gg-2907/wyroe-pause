@@ -8,10 +8,10 @@ Set a goal. Pause before you buy. See what it really costs.
 
 1. **Set your goal — one question per screen.** Your goal lives in a single **Pod**: what you're saving for, how much you need, by when, and how much you've already saved. Pause turns that into a weekly target ("Save $59 a week to fill your Pod") and a Pod card with a progress bar, days left, and a **+ Add money** link.
 2. **Pause before you buy.** Tap the big **⏸ Pause before you buy** button on Home. **📸 Snap your cart** — upload, drag, paste (⌘V), or take a photo of your cart or checkout — or just type the item and price. The browser shrinks the picture to ≤1600px JPEG before upload; the picture is never stored.
-3. **Two Fireworks models, one decision.** **Model A (vision)** reads the screenshot server-side and returns the cart's items, prices, and total — shown as a tickable list with a live total and the real read time ("Read by AI in 1.1s"). **Model B (text)** writes a short, warm, goal-aware coach nudge using those items and your Pod.
+3. **Two Fireworks models, one decision.** **Model A (vision)** reads the screenshot server-side and returns the cart's items, prices, and total — shown as a tickable list with a live total and the real read time ("Read by AI in 1.1s"). **Model B (text)** writes a short, warm, goal-aware coach nudge using those items and your Pod, **streamed word by word** as it's written. A small **"Under the hood"** toggle on the result screen (collapsed by default) shows the whole pipeline: 📸 Vision model → items JSON → 💬 Coach model, each with its real model name and measured time in seconds.
 4. **Decide with your eyes open.** You see what the purchase really costs: the **% of what's left in your Pod**, the new weekly target it would force, how many **weeks your goal would slip**, and a warning if it puts your Pod at risk. Then choose **Save it instead** (the money goes into your Pod and the *Protected by Pause* running total) or **Buy anyway** — which stays locked until you type `I still want this` exactly.
 
-Everything is stored in your browser's `localStorage`. There is no database and no account.
+Everything is stored in your browser's `localStorage`. **No account. No bank login. Your data never leaves your device.** There is no database.
 
 <p align="center">
   <img src="docs/screenshots/home.png" width="240" alt="Home: your Pod with progress bar, the Pause button, Protected by Pause, and recent pauses" />
@@ -51,8 +51,11 @@ Open http://localhost:3000.
 ## Tech
 
 - Next.js (App Router) + Tailwind CSS, deployable to Vercel
-- Both Fireworks models are called **only** from server-side routes (`app/api/snap`, `app/api/coach`)
+- Both Fireworks models are called **only** from server-side routes (`app/api/snap`, `app/api/coach`); the coach is streamed as NDJSON and revealed word by word in the browser
 - If an AI call fails (or no key is set), the app falls back to a friendly built-in message
+- **Installable web app:** web app manifest (`app/manifest.ts`), Pause-logo icons (192/512/maskable + `apple-touch-icon`), theme colour, and the iOS meta tags so **Add to Home Screen** works on iPhone
+- **Link previews:** Open Graph + Twitter Card tags ("Wyroe Pause: stop impulse buys") with a 1200×630 image (`public/og.png`)
+- The page's main text (headline, subline, steps, privacy line) is server-rendered in the HTML before JavaScript runs
 
 ## Deploy to Vercel
 
