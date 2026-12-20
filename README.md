@@ -4,18 +4,6 @@
 
 Set a goal. Pause before you buy. See what it really costs.
 
-<!-- Screenshots
-
-<p align="center">
-  <img src="docs/screenshots/home.png" width="260" alt="Home: your Pod, progress, and the big Pause button" />
-  <img src="docs/screenshots/snap.png" width="260" alt="Snap your cart: items read by AI with tick boxes" />
-  <img src="docs/screenshots/result.png" width="260" alt="Result: what this purchase really costs your goal" />
-</p>
-
-(Screenshots to be added.)
-
--->
-
 ## How it works
 
 1. **Set your goal — one question per screen.** Your goal lives in a single **Pod**: what you're saving for, how much you need, by when, and how much you've already saved. Pause turns that into a weekly target ("Save $59 a week to fill your Pod") and a Pod card with a progress bar, days left, and a **+ Add money** link.
@@ -25,9 +13,14 @@ Set a goal. Pause before you buy. See what it really costs.
 
 Everything is stored in your browser's `localStorage`. There is no database and no account.
 
-## Screenshots
+<p align="center">
+  <img src="docs/screenshots/home.png" width="240" alt="Home: your Pod with progress bar, the Pause button, Protected by Pause, and recent pauses" />
+  <img src="docs/screenshots/snap-found.png" width="240" alt="Snap your cart: three items read by AI with tick boxes and a live total" />
+  <img src="docs/screenshots/result.png" width="240" alt="Result: what the purchase really costs your Pod, with the coach's nudge and Save it instead / Buy anyway" />
+  <img src="docs/screenshots/pod-after-save.png" width="240" alt="Pod after Save it instead: savings up, weekly target down, toast confirming the amount saved" />
+</p>
 
-TODO — screenshots coming (Home, Snap your cart, Result).
+<p align="center"><em>Home · Snap your cart · Result · Pod after “Save it instead” — demo data, mobile width (390px)</em></p>
 
 ## Try it without a goal
 
